@@ -925,6 +925,7 @@
 import { ref, reactive, watch, computed, toRaw } from 'vue'
 import { useAppStore } from '../stores/appStore'
 import { soundManager } from '../utils/sound'
+import { exportFile } from '../utils/export-file'
 import { useDialog } from '../composables/useDialog'
 import { useVariableSystem } from '../composables/useVariableSystem'
 import { useNotification } from '../composables/useNotification'
@@ -1817,6 +1818,11 @@ function cloneLatestDefaultPreset() {
   return latest ? JSON.parse(JSON.stringify(latest)) : null
 }
 
+function isBuiltinDefaultVariablePresetId(id) {
+  const latest = variableSystem.DEFAULT_PRESET_DATA?.[0]
+  return latest?.id && String(id || '') === String(latest.id)
+}
+
 function isLegacyDefaultPreset(preset) {
   if (!preset || typeof preset !== 'object') return false
   const id = String(preset.id || '')
@@ -1838,10 +1844,26 @@ function migrateLegacyDefaultPresets(presets, activePresetId) {
     }
   }
 
-  let hasLatestDefault = nextPresets.some(p => p?.id === latestDefault.id)
+  let hasLatestDefault = false
 
   nextPresets = nextPresets
     .map(preset => {
+      if (preset?.id === latestDefault.id) {
+        if (hasLatestDefault) {
+          migrated = true
+          return null
+        }
+        hasLatestDefault = true
+        if (
+          preset?.builtin !== true ||
+          String(preset?.builtinVersion || '') !== String(variableSystem.DEFAULT_VARIABLE_PROMPT_PRESET_VERSION || '')
+        ) {
+          migrated = true
+          return cloneLatestDefaultPreset()
+        }
+        return preset
+      }
+
       if (!isLegacyDefaultPreset(preset)) return preset
 
       migrated = true
@@ -1857,6 +1879,11 @@ function migrateLegacyDefaultPresets(presets, activePresetId) {
       return cloneLatestDefaultPreset()
     })
     .filter(Boolean)
+
+  if (!hasLatestDefault) {
+    nextPresets.unshift(cloneLatestDefaultPreset())
+    migrated = true
+  }
 
   if (nextPresets.length === 0) {
     nextPresets = [cloneLatestDefaultPreset()].filter(Boolean)
@@ -2067,18 +2094,10 @@ async function saveLayerChanges(layer, options = {}) {
 
 
 
-function exportSnapshot() {
+async function exportSnapshot() {
   soundManager.playClick()
   const data = JSON.stringify(snapshotData.value, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `variable_snapshot_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(blob, `variable_snapshot_${new Date().toISOString().slice(0, 10)}.json`, { title: 'Export JSON' })
 }
 
 function importSnapshot() {
@@ -2126,6 +2145,7 @@ function openCharacterDetail(char) {
   selectedCharacter.value = JSON.parse(JSON.stringify(char))
   selectedCharacter.value.年龄 = selectedCharacter.value.年龄 ?? selectedCharacter.value.age ?? null
   selectedCharacter.value.冒险等级 = selectedCharacter.value.冒险等级 ?? selectedCharacter.value.adventureRank ?? ''
+  selectedCharacter.value.经验 = Number(selectedCharacter.value.经验 ?? selectedCharacter.value.exp ?? selectedCharacter.value.experience ?? 0) || 0
   selectedCharacter.value.人物分类 = selectedCharacter.value.人物分类 || selectedCharacter.value.category || '在场'
   selectedCharacter.value.背景 = selectedCharacter.value.背景 || selectedCharacter.value.background || ''
   selectedCharacter.value.外貌 = selectedCharacter.value.外貌 || selectedCharacter.value.appearance || ''
@@ -2245,6 +2265,9 @@ async function saveCharacterDetail() {
      char.等级 = char.等级 !== undefined && char.等级 !== null && char.等级 !== ''
        ? Number(char.等级) || 1
        : char.等级
+     char.经验 = char.经验 !== undefined && char.经验 !== null && char.经验 !== ''
+       ? Math.max(0, Math.floor(Number(char.经验) || 0))
+       : 0
      char.人物事迹 = normalizeStringList(characterDeedsText.value)
      char.location = {
        region: char.location?.region || '未知',
@@ -2330,6 +2353,7 @@ function addSurroundingCharacter() {
     年龄: 18,
     职业: '平民',
     等级: 1,
+    经验: 0,
     冒险等级: '无',
     人物分类: '在场',
     属性: {
@@ -2447,6 +2471,10 @@ function createNewPreset() {
 
 async function deletePreset(id) {
   if (localConfig.presets.length <= 1) return
+  if (isBuiltinDefaultVariablePresetId(id)) {
+    notification.info('内置默认变量预设会始终保留，可以直接编辑内容。')
+    return
+  }
   soundManager.playClick()
   const confirmed = await dialog.confirm('确定要删除此预设吗？')
   if (confirmed) {
@@ -2486,7 +2514,7 @@ async function restoreDefaultPresets() {
   }
 }
 
-function exportPreset(preset) {
+async function exportPreset(preset) {
   soundManager.playClick()
 
   if (!preset || !Array.isArray(preset.worldBooks)) {
@@ -2509,35 +2537,20 @@ function exportPreset(preset) {
     // 与导入逻辑保持一致：导出为预设数组
     const data = JSON.stringify([presetToExport], null, 2)
     const blob = new Blob([data], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-
     const safeName = (presetToExport.name || 'preset').replace(/[\\/:*?"<>|]/g, '_').trim() || 'preset'
-    a.href = url
-    a.download = `variable_preset_${safeName}_${new Date().toISOString().slice(0, 10)}.json`
-
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await exportFile(blob, `variable_preset_${safeName}_${new Date().toISOString().slice(0, 10)}.json`, {
+      title: 'Export variable preset'
+    })
   } catch (err) {
     console.error(err)
     notification.error('导出失败：请稍后重试')
   }
 }
 
-function exportPromptPresets() {
+async function exportPromptPresets() {
   soundManager.playClick()
   const data = JSON.stringify(localConfig.presets, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `variable_presets_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(blob, `variable_presets_${new Date().toISOString().slice(0, 10)}.json`, { title: 'Export JSON' })
 }
 
 function importPreset() {
@@ -2612,14 +2625,15 @@ async function deleteAllPromptEntries() {
   if (!confirmed) return
 
   soundManager.playClick()
+  const latestDefault = cloneLatestDefaultPreset()
   const emptyPreset = {
     id: generateId(),
     name: '默认预设',
     worldBooks: []
   }
 
-  localConfig.presets = [emptyPreset]
-  localConfig.activePresetId = emptyPreset.id
+  localConfig.presets = [latestDefault, emptyPreset].filter(Boolean).map(preset => normalizePromptPreset(preset))
+  localConfig.activePresetId = latestDefault?.id || emptyPreset.id
   editingPreset.value = null
 }
 

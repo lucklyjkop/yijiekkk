@@ -162,6 +162,7 @@ import { ref, onMounted } from 'vue'
 import { useAppStore } from '../stores/appStore'
 import { soundManager } from '../utils/sound'
 import { useDialog } from '../composables/useDialog'
+import { createJsonExportBlob, exportFile } from '../utils/export-file'
 import SaveExportOptionsModal from './SaveExportOptionsModal.vue'
 import startBg from '../assets/start_bg.jpg'
 
@@ -665,15 +666,9 @@ async function onExportOptionsConfirmed(options) {
     }
 
     const fileName = `存档_${sanitizeFileName(saveMeta.name)}_${new Date().toISOString().slice(0, 10)}.json`
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = fileName
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await exportFile(createJsonExportBlob(exportData), fileName, {
+      title: `分享存档：${saveMeta.name || '未命名存档'}`
+    })
 
     soundManager.playSuccess()
   } catch (e) {

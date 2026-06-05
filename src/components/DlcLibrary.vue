@@ -338,6 +338,7 @@ import {
   getDlcExportFileName,
   isDlcPngFile
 } from '../utils/dlc-png'
+import { createJsonExportBlob, exportFile } from '../utils/export-file'
 import startBg from '../assets/start_bg.jpg'
 
 const dlcLibProps = defineProps({
@@ -536,27 +537,19 @@ function syncTransientLibraryState() {
   }
 }
 
-function downloadBlob(blob, fileName) {
-  const objectUrl = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = objectUrl
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(objectUrl)
-}
-
 async function downloadExportedPack(pack, exported, format = 'json') {
   const targetFormat = normalizeExportFormat(format)
   if (targetFormat === 'png') {
     const pngBlob = await createDlcDataPngBlob(pack, exported)
-    downloadBlob(pngBlob, getDlcExportFileName(pack?.name || 'dlc', 'png'))
+    await exportFile(pngBlob, getDlcExportFileName(pack?.name || 'dlc', 'png'), {
+      title: `分享 DLC：${pack?.name || 'dlc'}`
+    })
     return
   }
 
-  const jsonBlob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json;charset=utf-8' })
-  downloadBlob(jsonBlob, getDlcExportFileName(pack?.name || 'dlc', 'json'))
+  await exportFile(createJsonExportBlob(exported), getDlcExportFileName(pack?.name || 'dlc', 'json'), {
+    title: `分享 DLC：${pack?.name || 'dlc'}`
+  })
 }
 
 async function loadPacks() {

@@ -1092,6 +1092,7 @@ import {
   getMemoryExportFileName,
   isMemoryPngFile
 } from '../utils/memory-png'
+import { createJsonExportBlob, exportFile } from '../utils/export-file'
 import startBg from '../assets/start_bg.jpg'
 
 const props = defineProps({
@@ -2905,17 +2906,6 @@ function normalizeMemoryCursorMode(value = 'extractable_count') {
   return normalized === 'raw_index' ? 'raw_index' : 'extractable_count'
 }
 
-function downloadBlob(blob, fileName) {
-  const objectUrl = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = objectUrl
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(objectUrl)
-}
-
 function buildMemoryExportPayload() {
   const runtimeRecord = getRuntimeStateRecord()
   const exportedAt = Date.now()
@@ -3046,12 +3036,13 @@ async function confirmMemoryExport(format = 'json') {
 
     if (targetFormat === 'png') {
       const pngBlob = await createMemoryDataPngBlob(memoryPack)
-      downloadBlob(pngBlob, getMemoryExportFileName(baseName, 'png'))
-    } else {
-      const jsonBlob = new Blob([JSON.stringify(memoryPack, null, 2)], {
-        type: 'application/json;charset=utf-8'
+      await exportFile(pngBlob, getMemoryExportFileName(baseName, 'png'), {
+        title: '分享记忆包'
       })
-      downloadBlob(jsonBlob, getMemoryExportFileName(baseName, 'json'))
+    } else {
+      await exportFile(createJsonExportBlob(memoryPack), getMemoryExportFileName(baseName, 'json'), {
+        title: '分享记忆包'
+      })
     }
 
     closeMemoryExportPicker({ silent: true })

@@ -1304,6 +1304,7 @@ import { useApi } from '../composables/useApi'
 import { useDialog } from '../composables/useDialog'
 import { useMemorySystem } from '../composables/useMemorySystem'
 import { soundManager } from '../utils/sound'
+import { exportFile } from '../utils/export-file'
 import startBg from '../assets/start_bg.jpg'
 import mobileStartBg from '../../dtfy5d.jpg'
 import StoryVideoGallery from './StoryVideoGallery.vue'
@@ -1672,32 +1673,16 @@ async function restoreDefaultTextOptPresets() {
   }
 }
 
-function exportTextOptPresets() {
+async function exportTextOptPresets() {
   soundManager.playClick()
   const data = JSON.stringify(localTextOptPresets.value, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `text_opt_presets_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(blob, `text_opt_presets_${new Date().toISOString().slice(0, 10)}.json`, { title: 'Export JSON' })
 }
 
-function exportTextOptPreset(preset) {
+async function exportTextOptPreset(preset) {
     soundManager.playClick()
     const data = JSON.stringify([preset], null, 2)
-    const blob = new Blob([data], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${preset.name}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await exportFile(blob, `${preset.name}.json`, { title: 'Export JSON' })
 }
 
 function importTextOptPreset() {
@@ -1982,32 +1967,16 @@ async function restoreDefaultVideoPresets() {
   }
 }
 
-function exportVideoPresets() {
+async function exportVideoPresets() {
   soundManager.playClick()
   const data = JSON.stringify(localVideoPresets.value, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `video_presets_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(blob, `video_presets_${new Date().toISOString().slice(0, 10)}.json`, { title: 'Export JSON' })
 }
 
-function exportVideoPreset(preset) {
+async function exportVideoPreset(preset) {
     soundManager.playClick()
     const data = JSON.stringify([preset], null, 2)
-    const blob = new Blob([data], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${preset.name}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await exportFile(blob, `${preset.name}.json`, { title: 'Export JSON' })
 }
 
 function importVideoPreset() {
@@ -2972,24 +2941,27 @@ async function handleSave() {
   z-index: 200;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  isolation: isolate;
 }
 
 .background-layer {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .bg-image {
   position: absolute;
-  inset: 0;
+  inset: -28px;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
-  filter: blur(8px) brightness(0.4);
-  transform: scale(1.1);
-  transform-origin: center center;
+  filter: blur(6px) brightness(0.58) saturate(1.08);
 }
 
 .bg-gradient {
@@ -3005,13 +2977,13 @@ async function handleSave() {
 .bg-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(15, 15, 26, 0.85);
+  background: rgba(15, 15, 26, 0.78);
 }
 
 .main-content {
   position: relative;
   z-index: 10;
-  width: 100%;
+  width: min(100%, 900px);
   max-width: 900px;
   min-height: 90vh;
   min-height: 90dvh;

@@ -160,6 +160,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { exportFile } from '../utils/export-file'
 
 const TASK_LABELS = {
   main: '正文回复',
@@ -526,12 +527,7 @@ function buildExportSvgMarkup() {
 }
 
 function downloadBlob(blob, fileName) {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = fileName
-  anchor.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1200)
+  void exportFile(blob, fileName, { title: 'Export API usage chart' })
 }
 
 function buildExportFileName(extension) {

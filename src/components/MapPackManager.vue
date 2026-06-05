@@ -544,6 +544,7 @@ import { soundManager } from '../utils/sound'
 import { useDialog } from '../composables/useDialog'
 import { useApi } from '../composables/useApi'
 import { defaultMapData } from '../utils/mapData'
+import { createJsonExportBlob, exportFile } from '../utils/export-file'
 
 const props = defineProps({
   visible: {
@@ -1176,7 +1177,7 @@ async function handleImportFile(event) {
   event.target.value = ''
 }
 
-function exportPack(pack) {
+async function exportPack(pack) {
   if (pack.isDefault) {
     dialog.alert('默认地图包不可导出')
     return
@@ -1190,13 +1191,7 @@ function exportPack(pack) {
     version: '1.0'
   }
   
-  const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `地图包_${pack.name}_${new Date().toISOString().slice(0, 10)}.json`
-  a.click()
-  URL.revokeObjectURL(url)
+  await exportFile(createJsonExportBlob(exportData), `地图包_${pack.name}_${new Date().toISOString().slice(0, 10)}.json`, { title: `Export map pack: ${pack.name || 'map pack'}` })
   
   soundManager.playSuccess()
 }

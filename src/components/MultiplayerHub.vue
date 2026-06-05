@@ -308,6 +308,7 @@ import { db } from '../utils/db'
 import startBg from '../assets/start_bg.jpg'
 import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
 import { soundManager } from '../utils/sound'
+import { exportFile } from '../utils/export-file'
 import { useDialog } from '../composables/useDialog'
 import { useAppStore } from '../stores/appStore'
 import { useMultiplayerStore } from '../stores/multiplayerStore'
@@ -898,21 +899,14 @@ async function handleScenarioFileChange(event) {
   }
 }
 
-function exportScenario(scenario) {
+async function exportScenario(scenario) {
   try {
     const payload = safeClone(scenario)
     const jsonText = JSON.stringify(payload, null, 2)
     const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
     const dateLabel = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
     const fileName = `${sanitizeFileName(scenario?.name || scenario?.id || 'scenario')}_${dateLabel}.json`
-    a.href = url
-    a.download = fileName
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await exportFile(blob, fileName, { title: 'Export scenario' })
   } catch (error) {
     console.error('导出剧本失败', error)
     dialog.alert('导出剧本失败')

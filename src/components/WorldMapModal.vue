@@ -547,6 +547,7 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, nextTick } from 'vue'
 import { soundManager } from '../utils/sound'
+import { exportFile } from '../utils/export-file'
 import { useAppStore } from '../stores/appStore'
 import { useDialog } from '../composables/useDialog'
 import { useNotification } from '../composables/useNotification'
@@ -581,19 +582,6 @@ const targetInfo = ref(null)
 const showSettings = ref(false)
 const isOpen = ref(false)
 const showEvoVariablesModal = ref(false)
-
-const DEFAULT_EVOLUTION_PROMPT = `请根据当前剧情上下文和玩家所在位置（{{location}}），推演世界其他地区可能发生的1-3个重要事件。
-事件类型应多样化（如政治变动、军事冲突、经济波动、魔法异变、自然灾害等）。
-请仅输出一个包含事件信息的JSON数组，格式如下：
-[
-  {
-    "location": "区域名称",
-    "name": "事件名称",
-    "description": "事件简述",
-    "type": "事件类型"
-  }
-]
-请勿输出其他任何文本。`
 
 // 玩家当前位置
 const playerLocation = computed(() => {
@@ -894,25 +882,6 @@ const evoAvailableVariables = {
   ]
 }
 
-// 默认演化预设数据
-const DEFAULT_EVOLUTION_PRESETS = [
-  {
-    id: 'default_evolution_preset',
-    name: '默认世界演化提示词',
-    worldBooks: [
-      {
-        id: 'evo_wb_main',
-        name: '演化主指令',
-        content: DEFAULT_EVOLUTION_PROMPT,
-        enabled: true,
-        triggerMode: 'blue',
-        keywords: [],
-        _collapsed: true
-      }
-    ]
-  }
-]
-
 function ensureWorldEvolutionConfig() {
   const normalizedConfig = normalizeWorldEvolutionConfig(store.config.worldEvolution)
   store.config.worldEvolution = normalizedConfig
@@ -989,6 +958,16 @@ function generateId() {
   });
 }
 
+function cloneLatestDefaultEvolutionPreset() {
+  const latest = DEFAULT_WORLD_EVOLUTION_PRESETS?.[0]
+  return latest ? JSON.parse(JSON.stringify(latest)) : null
+}
+
+function isBuiltinDefaultEvolutionPresetId(id) {
+  const latest = DEFAULT_WORLD_EVOLUTION_PRESETS?.[0]
+  return latest?.id && String(id || '') === String(latest.id)
+}
+
 function createNewEvolutionPreset() {
   soundManager.playClick()
   const newPreset = {
@@ -1012,6 +991,10 @@ function createNewEvolutionPreset() {
 
 async function deleteEvolutionPreset(id) {
   if (evolutionPresetList.value.length <= 1) return
+  if (isBuiltinDefaultEvolutionPresetId(id)) {
+    notification.info('内置默认世界演化预设会始终保留，可以直接编辑内容。')
+    return
+  }
   soundManager.playClick()
   const confirmed = await dialog.confirm('确定要删除此预设吗？')
   if (confirmed) {
@@ -1057,7 +1040,7 @@ async function restoreDefaultEvolutionPresets() {
   }
 }
 
-function exportEvolutionPreset(preset) {
+async function exportEvolutionPreset(preset) {
   soundManager.playClick()
   if (!preset || !Array.isArray(preset.worldBooks)) {
     notification.error('导出失败：预设数据无效')
@@ -1073,33 +1056,20 @@ function exportEvolutionPreset(preset) {
     }
     const data = JSON.stringify([presetToExport], null, 2)
     const blob = new Blob([data], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
     const safeName = (presetToExport.name || 'preset').replace(/[\\/:*?"<>|]/g, '_').trim() || 'preset'
-    a.href = url
-    a.download = `evolution_preset_${safeName}_${new Date().toISOString().slice(0, 10)}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await exportFile(blob, `evolution_preset_${safeName}_${new Date().toISOString().slice(0, 10)}.json`, {
+      title: 'Export evolution preset'
+    })
   } catch (err) {
     console.error(err)
     notification.error('导出失败：请稍后重试')
   }
 }
 
-function exportAllEvolutionPresets() {
+async function exportAllEvolutionPresets() {
   soundManager.playClick()
   const data = JSON.stringify(worldEvolutionConfig.value.presets, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `evolution_presets_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(blob, `evolution_presets_${new Date().toISOString().slice(0, 10)}.json`, { title: 'Export JSON' })
 }
 
 function importEvolutionPreset() {
@@ -1159,13 +1129,21 @@ async function deleteAllEvolutionPresets() {
   const confirmed = await dialog.confirm('确定要清空所有预设吗？系统将保留一个空白预设。')
   if (!confirmed) return
   soundManager.playClick()
+  const latestDefault = cloneLatestDefaultEvolutionPreset()
   const emptyPreset = {
     id: generateId(),
     name: '默认预设',
     worldBooks: []
   }
-  worldEvolutionConfig.value.presets = [emptyPreset]
-  worldEvolutionConfig.value.activePresetId = emptyPreset.id
+  worldEvolutionConfig.value.presets = [latestDefault, emptyPreset]
+    .filter(Boolean)
+    .map((preset, index) => ({
+      ...preset,
+      worldBooks: Array.isArray(preset.worldBooks)
+        ? preset.worldBooks.map(book => normalizeEvolutionBook(book, `世界演化条目${index + 1}`))
+        : []
+    }))
+  worldEvolutionConfig.value.activePresetId = latestDefault?.id || emptyPreset.id
   evoEditingPreset.value = null
 }
 

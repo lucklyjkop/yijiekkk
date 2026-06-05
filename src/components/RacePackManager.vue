@@ -278,6 +278,7 @@
 import { ref, watch } from 'vue'
 import { useAppStore } from '../stores/appStore'
 import { soundManager } from '../utils/sound'
+import { exportFile } from '../utils/export-file'
 import { useDialog } from '../composables/useDialog'
 
 const props = defineProps({
@@ -445,17 +446,10 @@ async function deletePack(packId) {
   soundManager.playClick()
 }
 
-function exportPack(pack) {
+async function exportPack(pack) {
   try {
     const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `race_pack_${pack.name || 'export'}.json`
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
+    await exportFile(blob, `race_pack_${pack.name || 'export'}.json`, { title: 'Export race pack' })
     soundManager.playSuccess()
   } catch (error) {
     console.error('[RacePackManager] 导出失败:', error)

@@ -414,7 +414,7 @@
             </div>
             
             <!-- 底部输入栏 -->
-            <div class="input-bar-container">
+            <div v-if="!activeBattleState || battleMinimized" class="input-bar-container">
               <div class="input-wrapper">
                 <textarea
                   ref="inputRef"
@@ -433,10 +433,49 @@
                 >
                   <i class="fas" :class="loading ? 'fa-stop' : 'fa-feather-alt'"></i>
                 </button>
+                </div>
               </div>
             </div>
+
+            <div v-if="showBattleInitModal" class="battle-init-modal" @click.self="closeBattleInitModal">
+              <section class="battle-init-sheet" aria-label="战斗初始化">
+                <button type="button" class="battle-init-close" :disabled="battleInitializationBusy" @click="closeBattleInitModal">
+                  <i class="fas fa-times"></i>
+                </button>
+                <header class="battle-init-heading">
+                  <span>战术校准</span>
+                  <h3>开始战斗</h3>
+                </header>
+                <p class="battle-init-copy">
+                  选择用于初始化本场战斗的 API 预设。系统会读取最近 3 层正文和变量快照，补齐在场人物、血量、魔力与技能行动点。
+                </p>
+                <label class="battle-init-field">
+                  <span>初始化 API 预设</span>
+                  <select v-model="battleInitPresetId" :disabled="battleInitializationBusy">
+                    <option value="">跟随主 API 配置</option>
+                    <option
+                      v-for="preset in battleApiPresetOptions"
+                      :key="preset.id"
+                      :value="preset.id"
+                    >
+                      {{ presetLabel(preset) }}
+                    </option>
+                  </select>
+                </label>
+                <div v-if="battleInitializationBusy" class="battle-init-loading">
+                  <i class="fas fa-spinner fa-spin"></i>
+                  <span>正在校准战斗数据...</span>
+                </div>
+                <footer class="battle-init-actions">
+                  <button type="button" :disabled="battleInitializationBusy" @click="closeBattleInitModal">取消</button>
+                  <button type="button" class="primary" :disabled="battleInitializationBusy || !pendingBattlePayload" @click="confirmStartBattle">
+                    <i class="fas fa-play"></i>
+                    开始战斗
+                  </button>
+                </footer>
+              </section>
+            </div>
           </div>
-        </div>
       </div>
 
       <!-- ===== 右侧面板 - 见闻录 ===== -->
@@ -722,6 +761,45 @@
       </div>
     </div>
 
+    <div v-if="activeBattleState && !battleMinimized" class="battle-fullscreen-layer">
+      <button
+        type="button"
+        class="battle-layer-minimize"
+        title="暂时收起战斗"
+        aria-label="暂时收起战斗"
+        @click="battleMinimized = true"
+      >
+        <i class="fas fa-compress-alt"></i>
+      </button>
+      <BattleSystem
+        :battle="activeBattleState"
+        :player="playerData"
+        :player-portrait-url="portraitData || ''"
+        :busy="battleActionBusy || battleInitializationBusy"
+        :settings="battleSettings"
+        :api-presets="store.globalConfig?.apiPresets || []"
+        :processing-status="battleProcessingStatus"
+        :initialization-status="battleInitializationStatus"
+        :speech-bubble="battleSpeech"
+        @submit="handleBattleActionSubmit"
+        @auto="handleBattleAutoAction"
+        @retreat="handleBattleRetreat"
+        @settings-change="handleBattleSettingsChange"
+        @reinitialize="handleBattleReinitialize"
+        @dismiss-initialization-status="handleBattleInitializationStatusDismiss"
+      />
+    </div>
+
+    <button
+      v-if="activeBattleState && battleMinimized"
+      type="button"
+      class="battle-minimized-return"
+      @click="battleMinimized = false"
+    >
+      <i class="fas fa-shield-alt"></i>
+      返回战斗
+    </button>
+
     <TaskScrollPopup
       :visible="selectedTaskPopupVisible"
       :task="selectedTaskData"
@@ -729,7 +807,7 @@
     />
 
     <!-- 右下角红色菱形书签 -->
-    <div class="corner-bookmarks">
+    <div v-if="!activeBattleState || battleMinimized" class="corner-bookmarks">
       <div
         v-for="bookmark in sideBookmarkItems"
         :key="bookmark.id"
@@ -781,11 +859,13 @@ import { db } from '../utils/db'
 import PlayerSheet from './PlayerSheet.vue'
 import CharacterDetailModal from './CharacterDetailModal.vue'
 import TaskScrollPopup from './TaskScrollPopup.vue'
+import BattleSystem from './BattleSystem.vue'
 import defaultMalePortrait from '../assets/default_male_portrait.png'
 import defaultFemalePortrait from '../assets/default_female_portrait.png'
 // import ApiLoadingPopup from './ApiLoadingPopup.vue'
 import MinimapRenderer from './MinimapRenderer.vue'
 import { getEnabledTextColorizationRules, sanitizeHexColor } from '../utils/text-colorization'
+import { getPlayerDetailSkillIcon } from '../utils/player-detail-skill-icons'
 
 const VARIABLE_SNAPSHOT_RUNTIME_APPLIED_EVENT = 'yishijie-variable-snapshot-applied'
 
@@ -1317,7 +1397,8 @@ const {
   generateAndSave: generateStoryImageAndSave,
   getImageUrl: getStoryImageUrl,
   releaseImageUrl: releaseStoryImageUrl,
-  getGenerationConfigError: getStoryImageConfigError
+  getGenerationConfigError: getStoryImageConfigError,
+  resolveCharacterPortraitFromGallery
 } = useStoryImage()
 const { callAI, loading } = useApi()
 const storyScrollRef = ref(null)
@@ -1326,6 +1407,28 @@ const inputText = ref('')
 const abortController = ref(null)
 const taskControllers = ref({})
 const responseKickoffPending = ref(false)
+const activeBattleState = ref(null)
+const battleActionBusy = ref(false)
+const battleInitializationBusy = ref(false)
+const battleSummaryBusy = ref(false)
+const battleMinimized = ref(false)
+const battleProcessingStatus = ref(null)
+const battleInitializationStatus = ref(null)
+const battleSpeech = ref([])
+const battleSettings = ref({
+  initializationApiPresetId: '',
+  actionApiPresetId: '',
+  settlementApiPresetId: '',
+  actionConcurrencyLimit: 2,
+  actionPrompt: '',
+  settlementPrompt: ''
+})
+const showBattleInitModal = ref(false)
+const pendingBattlePayload = ref(null)
+const activeBattleSourcePayload = ref(null)
+const activeBattleSourceMeta = ref(null)
+const battlePreInitializationVariableSnapshot = ref(null)
+const battleInitPresetId = ref('')
 const playerSheetRef = ref(null)
 const characterDetailModalRef = ref(null)
 const playerSheetHasOpened = ref(false)
@@ -1525,6 +1628,18 @@ const selectedCharacter = computed(() => {
 
   return fallbackChar
 })
+
+const battleApiPresetOptions = computed(() => {
+  const presets = Array.isArray(store.globalConfig?.apiPresets) ? store.globalConfig.apiPresets : []
+  return presets
+    .filter(preset => preset && String(preset.id || '').trim())
+    .map(preset => ({ ...preset, id: String(preset.id).trim() }))
+})
+
+function presetLabel(preset) {
+  return preset?.name || preset?.名称 || preset?.label || preset?.id || '未命名预设'
+}
+
 const activeBackgroundTasks = ref(new Set()) // 并发任务集合: 'variable' | 'world'
 const currentSystemLogBatchId = ref('')
 const currentSystemLogAssistantMessageId = ref('')
@@ -1870,7 +1985,7 @@ async function openActiveNpcInteractionPrompt() {
 const playerData = computed(() => {
   const dynamicData = variableSystem.getPlayerData()
   if (!dynamicData) return props.characterData
-  
+
   // 优先使用动态数据，保留静态数据中可能存在的字段
   return {
     ...props.characterData,
@@ -1881,6 +1996,2363 @@ const playerData = computed(() => {
 })
 
 // 人物列表数据
+function parseBattleJson(rawText = '') {
+  const source = String(rawText || '').trim()
+  if (!source) return null
+
+  const candidates = []
+  const taggedPattern = /<(xd|battle_action|battle_settlement|battle_result)\b[^>]*>([\s\S]*?)<\/\1>/gi
+  let taggedMatch = taggedPattern.exec(source)
+  while (taggedMatch) {
+    candidates.push(taggedMatch[2].trim())
+    taggedMatch = taggedPattern.exec(source)
+  }
+  candidates.push(
+    source,
+    source.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim()
+  )
+  const objectMatch = source.match(/\{[\s\S]*\}/)
+  if (objectMatch) candidates.push(objectMatch[0])
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+    } catch (_) {}
+  }
+  return null
+}
+
+function hasBattlePayloadField(payload = {}, keys = []) {
+  return keys.some(key => payload?.[key] !== undefined && payload?.[key] !== null && payload?.[key] !== '')
+}
+
+function isValidBattleTagPayload(payload = null) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false
+
+  const hasEnemyList = hasBattlePayloadField(payload, ['e', 'enemies', 'enemy', '敌方', '敌方人员'])
+  const hasAllyList = hasBattlePayloadField(payload, ['a', 'allies', 'ally', '我方', '我方人员'])
+  const hasBattleIdentity = hasBattlePayloadField(payload, ['title', 'name', 'n', 'bid', 'battleId', 'id', '战斗标题'])
+  const hasBattleState = hasBattlePayloadField(payload, ['r', 'round', 'ph', 'phase', 'pid', 'playerId', 'ap', 'apMax', 's', 'skills', 'l', 'log'])
+
+  return hasEnemyList || (hasBattleIdentity && (hasAllyList || hasBattleState))
+}
+
+function stringifyBattlePromptMacro(value) {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch (_) {
+    return String(value)
+  }
+}
+
+function renderBattlePromptTemplate(template = '', values = {}) {
+  const macroValues = values && typeof values === 'object' ? values : {}
+  return String(template || '').replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (full, key) => {
+    if (!Object.prototype.hasOwnProperty.call(macroValues, key)) return full
+    return stringifyBattlePromptMacro(macroValues[key])
+  })
+}
+
+function normalizeBattleTagSource(text = '') {
+  return String(text || '')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#34;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&amp;/gi, '&')
+}
+
+const inlineBattlePayloadRegistry = new Map()
+
+function hashBattlePayloadText(text = '') {
+  const source = String(text || '')
+  let hash = 5381
+  for (let index = 0; index < source.length; index += 1) {
+    hash = ((hash << 5) + hash) + source.charCodeAt(index)
+    hash |= 0
+  }
+  return Math.abs(hash).toString(36)
+}
+
+function registerInlineBattlePayload(payload = {}, source = '', context = {}) {
+  const key = `battle-${hashBattlePayloadText(`${source}\n${JSON.stringify(payload)}`)}`
+  inlineBattlePayloadRegistry.set(key, {
+    payload,
+    source,
+    messageId: context?.messageId ?? null
+  })
+  return key
+}
+
+function buildInlineBattleStartButton(payload = {}, source = '', context = {}) {
+  const key = registerInlineBattlePayload(payload, source, context)
+  const battleName = escapeHtmlForDiagnostics(String(payload?.title || payload?.name || payload?.n || payload?.bid || payload?.battleId || '战斗遭遇').trim())
+  const alliesCount = normalizeBattleList(payload?.a || payload?.allies || payload?.我方 || []).length
+  const enemiesCount = normalizeBattleList(payload?.e || payload?.enemies || payload?.敌方 || []).length
+  const meta = [alliesCount ? `我方 ${alliesCount}` : '', enemiesCount ? `敌方 ${enemiesCount}` : ''].filter(Boolean).join(' · ')
+  return `<button type="button" class="battle-start-inline" data-battle-start="${key}">
+    <span class="battle-start-inline-icon">◆</span>
+    <span class="battle-start-inline-main">
+      <strong>开始战斗</strong>
+      <small>${battleName}${meta ? ` / ${escapeHtmlForDiagnostics(meta)}` : ''}</small>
+    </span>
+  </button>`
+}
+
+function extractBattleTagPayloads(text = '') {
+  const payloads = []
+  const source = normalizeBattleTagSource(text)
+  const pattern = /<(batter|battle)\b[^>]*>([\s\S]*?)<\/\1>/gi
+  let match = pattern.exec(source)
+  while (match) {
+    const parsed = parseBattleJson(match[2])
+    if (isValidBattleTagPayload(parsed)) payloads.push(parsed)
+    match = pattern.exec(source)
+  }
+  return payloads
+}
+
+function stripBattleTags(text = '') {
+  return normalizeBattleTagSource(text).replace(/<(batter|battle)\b[^>]*>[\s\S]*?<\/\1>/gi, '').trim()
+}
+
+function hasBattleTags(text = '') {
+  return /<(batter|battle)\b[^>]*>[\s\S]*?<\/\1>/i.test(normalizeBattleTagSource(text))
+}
+
+function renderBattleTaggedAdjacentContent(segment = '') {
+  const text = String(segment || '')
+  if (!text) return ''
+
+  if (adventureHtmlRenderEnabled.value && containsRenderableHtml(text)) {
+    return adventureInlineIconRenderEnabled.value && storyInlineEntityRegistry.value.entries.length > 0
+      ? convertNewlinesAndInlineEntitiesInHtmlTextNodes(text)
+      : convertNewlinesInHtmlTextNodes(text)
+  }
+
+  return parseBasicMarkdown(renderEscapedMultilineText(text))
+}
+
+function renderBattleTaggedPlainText(content = '', message = null) {
+  const source = normalizeBattleTagSource(content)
+  const pattern = /<(batter|battle)\b[^>]*>([\s\S]*?)<\/\1>/gi
+  let cursor = 0
+  let match
+  let html = ''
+
+  while ((match = pattern.exec(source)) !== null) {
+    const before = source.slice(cursor, match.index)
+    if (before) {
+      html += renderBattleTaggedAdjacentContent(before)
+    }
+
+    const payload = parseBattleJson(match[2])
+    if (payload && isValidBattleTagPayload(payload) && isBattleSystemEnabled()) {
+      html += buildInlineBattleStartButton(payload, match[0], {
+        messageId: message?.id ?? null
+      })
+    } else if (!isBattleSystemEnabled()) {
+      html += `<div class="battle-start-disabled">战斗系统已关闭，本段战斗标签未触发。</div>`
+    }
+
+    cursor = match.index + match[0].length
+  }
+
+  const after = source.slice(cursor)
+  if (after) {
+    html += renderBattleTaggedAdjacentContent(after)
+  }
+
+  return html
+}
+
+function isBattleSystemEnabled() {
+  return store.config?.battleSystem?.enabled !== false
+}
+
+function normalizeBattleList(value) {
+  const source = Array.isArray(value)
+    ? value
+    : value && typeof value === 'object'
+      ? Object.entries(value).map(([id, item]) => (
+          item && typeof item === 'object'
+            ? { id, ...item }
+            : { id, name: String(item || id) }
+        ))
+    : typeof value === 'string'
+      ? value.split(/[,，、\n]/).map(name => ({ name: name.trim() })).filter(item => item.name)
+      : []
+  return source
+    .map(item => {
+      if (typeof item === 'string') return { name: item.trim() }
+      return item && typeof item === 'object' ? item : null
+    })
+    .filter(Boolean)
+}
+
+function normalizeBattleLog(value) {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((entry) => {
+      if (typeof entry === 'string') return { text: entry }
+      if (!entry || typeof entry !== 'object') return null
+      return {
+        ...entry,
+        tone: String(entry.tone ?? entry.type ?? entry.t ?? entry.类型 ?? '').trim() || undefined,
+        text: String(entry.text ?? entry.message ?? entry.x ?? entry.描述 ?? entry.内容 ?? '').trim()
+      }
+    })
+    .filter(entry => entry && entry.text)
+}
+
+function cloneBattleSerializable(value, fallback = null) {
+  try {
+    return JSON.parse(JSON.stringify(value ?? fallback))
+  } catch (error) {
+    return fallback
+  }
+}
+
+function captureBattlePreInitializationVariables() {
+  const snapshot = typeof variableSystem.createSnapshot === 'function'
+    ? variableSystem.createSnapshot()
+    : variableSystem.getSystemState()
+  battlePreInitializationVariableSnapshot.value = cloneBattleSerializable(snapshot, null)
+}
+
+function restoreBattlePreInitializationVariables() {
+  if (!battlePreInitializationVariableSnapshot.value) return false
+  const snapshot = cloneBattleSerializable(battlePreInitializationVariableSnapshot.value, null)
+  if (!snapshot) return false
+  if (typeof variableSystem.restoreSnapshot === 'function') {
+    variableSystem.restoreSnapshot(snapshot)
+    return true
+  }
+  return false
+}
+
+function createPlayerBattleActor() {
+  const player = playerData.value || {}
+  return {
+    id: String(player.id || 'player'),
+    name: player.name || player.姓名 || props.characterData?.name || '旅者',
+    gender: player.gender || player.性别 || props.characterData?.gender || '',
+    level: player.level || player.等级 || 1,
+    hp: player.hp || player.HP || player.生命 || 100,
+    maxHp: player.maxHp || player.hpMax || player.生命上限 || 100,
+    mp: player.mp || player.MP || player.魔力 || 50,
+    maxMp: player.maxMp || player.mpMax || player.魔力上限 || 50,
+    portraitUrl: portraitData.value || player.portraitUrl || '',
+    standeeUrl: player.standeeUrl || player.立绘 || player.形象 || ''
+  }
+}
+
+function normalizeBattleLookupKey(value = '') {
+  return String(value ?? '').trim().replace(/\s+/g, '').toLowerCase()
+}
+
+function findBattleCharacter(raw = {}) {
+  const id = String(raw?.id ?? raw?.i ?? raw?.characterId ?? raw?.人物ID ?? raw?.npcId ?? '').trim()
+  const name = String(raw?.name ?? raw?.n ?? raw?.名称 ?? raw?.姓名 ?? raw?.人物名 ?? '').trim()
+  const idKey = normalizeBattleLookupKey(id)
+  const nameKey = normalizeBattleLookupKey(name)
+  const player = playerData.value || {}
+  const playerIdKey = normalizeBattleLookupKey(player.id || 'player')
+  const playerNameKey = normalizeBattleLookupKey(player.name || player.姓名 || props.characterData?.name)
+
+  if ((idKey && idKey === playerIdKey) || (nameKey && nameKey === playerNameKey)) {
+    return createPlayerBattleActor()
+  }
+
+  return characterList.value.find((char) => {
+    const charId = normalizeBattleLookupKey(char?.id)
+    const charName = normalizeBattleLookupKey(char?.姓名 || char?.name)
+    return (idKey && charId === idKey) || (nameKey && charName === nameKey)
+  }) || null
+}
+
+function ensureBattleCharacter(raw = {}, side = 'ally', index = 0) {
+  const matched = findBattleCharacter(raw)
+  if (matched) return matched
+
+  const state = variableSystem.getSystemState()
+  if (!state || typeof state !== 'object') return null
+  if (!state.npcs || typeof state.npcs !== 'object') state.npcs = {}
+
+  const name = String(raw?.name ?? raw?.n ?? raw?.名称 ?? raw?.姓名 ?? raw?.人物名 ?? `${side === 'enemy' ? '敌方' : '我方'}角色${index + 1}`).trim()
+  const idBase = String(raw?.id ?? raw?.i ?? raw?.characterId ?? raw?.人物ID ?? raw?.npcId ?? '').trim()
+  const npcId = idBase || `battle_${Date.now()}_${side}_${index}`
+  if (!state.npcs[npcId]) {
+    state.npcs[npcId] = {
+      id: npcId,
+      姓名: name,
+      name,
+      性别: raw?.gender ?? raw?.sx ?? raw?.性别 ?? '',
+      等级: raw?.level ?? raw?.lv ?? raw?.等级 ?? 1,
+      人物分类: '在场',
+      当前行动: '卷入战斗',
+      技能列表: Array.isArray(raw?.skills || raw?.s || raw?.技能列表) ? (raw.skills || raw.s || raw.技能列表) : [],
+      isBattlePlaceholder: true,
+      battleGenerated: true
+    }
+  }
+  return state.npcs[npcId]
+}
+
+function readBattleNumber(source = {}, keys = [], fallback = 0) {
+  for (const key of keys) {
+    const value = source?.[key]
+    if (value !== undefined && value !== null && value !== '') {
+      const number = Number(value)
+      if (Number.isFinite(number)) return Math.max(0, Math.floor(number))
+    }
+  }
+  return fallback
+}
+
+function parseBattleResourcePair(value, fallbackCurrent = 0, fallbackMax = fallbackCurrent) {
+  if (typeof value === 'string') {
+    const match = value.match(/(\d+)\s*\/\s*(\d+)/)
+    if (match) {
+      return {
+        current: Math.max(0, Math.floor(Number(match[1]) || 0)),
+        max: Math.max(1, Math.floor(Number(match[2]) || 1))
+      }
+    }
+  }
+  const current = Number(value)
+  if (Number.isFinite(current)) {
+    const max = Math.max(1, Number(fallbackMax) || current || 1)
+    return {
+      current: Math.max(0, Math.min(max, Math.floor(current))),
+      max
+    }
+  }
+  return {
+    current: Math.max(0, Math.floor(Number(fallbackCurrent) || 0)),
+    max: Math.max(1, Math.floor(Number(fallbackMax) || Number(fallbackCurrent) || 1))
+  }
+}
+
+function readBattleActorResource(raw = {}, type = 'hp', side = 'ally') {
+  const attr = raw?.属性 || raw?.attributes || {}
+  if (type === 'mp') {
+    const pair = parseBattleResourcePair(
+      raw?.mp ?? raw?.m ?? raw?.currentMp ?? raw?.魔力 ?? raw?.法力 ?? raw?.MP ?? attr?.MP,
+      side === 'enemy' ? 80 : 60,
+      raw?.maxMp ?? raw?.mmp ?? raw?.mpMax ?? raw?.魔力上限 ?? raw?.最大魔力 ?? raw?.MP上限
+    )
+    const max = readBattleNumber(raw, ['maxMp', 'mmp', 'mpMax', '魔力上限', '最大魔力', 'MP上限'], pair.max)
+    return { current: Math.min(max, pair.current), max }
+  }
+
+  const pair = parseBattleResourcePair(
+    raw?.hp ?? raw?.h ?? raw?.currentHp ?? raw?.生命 ?? raw?.血量 ?? raw?.HP ?? attr?.HP,
+    side === 'enemy' ? 160 : 120,
+    raw?.maxHp ?? raw?.mhp ?? raw?.hpMax ?? raw?.生命上限 ?? raw?.最大生命 ?? raw?.HP上限
+  )
+  const max = readBattleNumber(raw, ['maxHp', 'mhp', 'hpMax', '生命上限', '最大生命', 'HP上限'], pair.max)
+  return { current: Math.min(max, pair.current), max }
+}
+
+function normalizeBattleActor(raw = {}, side = 'ally', index = 0) {
+  const ensured = ensureBattleCharacter(raw, side, index) || {}
+  const merged = { ...ensured, ...raw }
+  const name = String(merged.name ?? merged.n ?? merged.姓名 ?? merged.名称 ?? merged.人物名 ?? `${side === 'enemy' ? '敌人' : '队友'}${index + 1}`).trim()
+  const id = String(merged.id ?? merged.i ?? merged.characterId ?? merged.人物ID ?? merged.npcId ?? name)
+  const hpResource = readBattleActorResource(merged, 'hp', side)
+  const mpResource = readBattleActorResource(merged, 'mp', side)
+  const maxHp = hpResource.max || 100
+  const hp = hpResource.current
+  const maxMp = mpResource.max || 50
+  const mp = mpResource.current
+  const portraitId = String(
+    raw.portraitId || raw.头像ID || raw.avatarId ||
+    ensured.portraitId || ensured.头像ID || ensured.avatarId ||
+    ''
+  ).trim()
+  const portraitUrl = String(
+    raw.portraitUrl || raw.avatarUrl || raw.ava || raw.头像URL || raw.头像 ||
+    ensured.portraitUrl || ensured.avatarUrl || ensured.ava || ensured.头像URL || ensured.头像 ||
+    ''
+  ).trim()
+  const standeeUrl = String(
+    raw.standeeUrl || raw.imageUrl || raw.img || raw.立绘URL || raw.形象URL || raw.立绘 || raw.形象 ||
+    ensured.standeeUrl || ensured.imageUrl || ensured.img || ensured.立绘URL || ensured.形象URL || ensured.立绘 || ensured.形象 ||
+    ''
+  ).trim()
+  const actor = {
+    ...merged,
+    id,
+    side,
+    name,
+    gender: merged.gender ?? merged.sx ?? merged.性别 ?? '',
+    level: readBattleNumber(merged, ['level', 'lv', '等级'], 1) || 1,
+    hp,
+    maxHp,
+    mp,
+    maxMp,
+    portraitId,
+    portraitUrl,
+    standeeUrl,
+    statuses: Array.isArray(merged.statuses || merged.st || merged.状态 || merged.buffs) ? (merged.statuses || merged.st || merged.状态 || merged.buffs) : []
+  }
+
+  const state = variableSystem.getSystemState()
+  if (state?.npcs?.[id] && state.npcs[id]?.isBattlePlaceholder) {
+    Object.assign(state.npcs[id], {
+      id,
+      姓名: actor.name,
+      name: actor.name,
+      性别: actor.gender,
+      等级: actor.level,
+      hp: actor.hp,
+      maxHp: actor.maxHp,
+      mp: actor.mp,
+      maxMp: actor.maxMp,
+      portraitUrl: actor.portraitUrl,
+      standeeUrl: actor.standeeUrl,
+      状态: actor.statuses,
+      人物分类: '在场'
+    })
+  }
+
+  return actor
+}
+
+const battleActorImageCache = new Map()
+let battleActorImageHydrationToken = 0
+
+function getBattleActorDirectImage(actor = {}) {
+  return String(
+    actor.standeeUrl ||
+    actor.imageUrl ||
+    actor.img ||
+    actor.立绘URL ||
+    actor.形象URL ||
+    actor.立绘 ||
+    actor.形象 ||
+    actor.portraitUrl ||
+    actor.avatarUrl ||
+    actor.ava ||
+    actor.头像URL ||
+    actor.头像 ||
+    ''
+  ).trim()
+}
+
+function getBattleActorPortraitId(actor = {}) {
+  return String(actor.portraitId || actor.头像ID || actor.avatarId || actor.图片ID || '').trim()
+}
+
+function findBattleActorCharacterRecord(actor = {}) {
+  const actorId = normalizeBattleLookupKey(actor?.id ?? actor?.i ?? actor?.characterId ?? actor?.人物ID ?? actor?.npcId)
+  const actorName = normalizeBattleLookupKey(actor?.name ?? actor?.n ?? actor?.姓名 ?? actor?.名称 ?? actor?.人物名)
+  const player = playerData.value || {}
+  const playerId = normalizeBattleLookupKey(player.id || 'player')
+  const playerName = normalizeBattleLookupKey(player.name || player.姓名 || props.characterData?.name)
+
+  if ((actorId && actorId === playerId) || (actorName && actorName === playerName)) {
+    return player
+  }
+
+  return characterList.value.find((char) => {
+    const charId = normalizeBattleLookupKey(char?.id)
+    const charName = normalizeBattleLookupKey(char?.姓名 || char?.name || char?.名称)
+    return (actorId && charId === actorId) || (actorName && charName === actorName)
+  }) || null
+}
+
+async function resolveBattleActorDisplayImage(actor = {}) {
+  const directImage = getBattleActorDirectImage(actor)
+  if (directImage) return directImage
+
+  const character = findBattleActorCharacterRecord(actor)
+  const characterImage = character ? getBattleActorDirectImage(character) : ''
+  if (characterImage) return characterImage
+
+  const portraitId = getBattleActorPortraitId(actor) || (character ? getBattleActorPortraitId(character) : '')
+  if (portraitId) {
+    const cacheKey = `portrait:${portraitId}`
+    if (battleActorImageCache.has(cacheKey)) return battleActorImageCache.get(cacheKey)
+
+    try {
+      const imageRecord = await db.getImage(portraitId)
+      const imageUrl = String(imageRecord?.data || '').trim()
+      battleActorImageCache.set(cacheKey, imageUrl)
+      if (imageUrl && character?.id) {
+        const liveNpc = variableSystem.getSystemState()?.npcs?.[character.id]
+        if (liveNpc && typeof liveNpc === 'object' && !liveNpc.portraitUrl) {
+          liveNpc.portraitUrl = imageUrl
+        }
+      }
+      if (imageUrl) return imageUrl
+    } catch (error) {
+      console.warn('[AdventureBook] 读取战斗人物形象失败:', actor?.name || actor?.姓名 || portraitId, error)
+      battleActorImageCache.set(cacheKey, '')
+    }
+  }
+
+  if (character && typeof resolveCharacterPortraitFromGallery === 'function') {
+    const galleryTask = resolveCharacterPortraitFromGallery(character)
+    if (galleryTask) {
+      const cacheKey = `gallery:${galleryTask.id || galleryTask.taskId || character.id || character.姓名 || character.name}`
+      if (battleActorImageCache.has(cacheKey)) return battleActorImageCache.get(cacheKey)
+
+      try {
+        const imageUrl = String(await getStoryImageUrl(galleryTask) || '').trim()
+        battleActorImageCache.set(cacheKey, imageUrl)
+        if (imageUrl) return imageUrl
+      } catch (error) {
+        console.warn('[AdventureBook] 读取战斗人物图库形象失败:', character?.姓名 || character?.name, error)
+        battleActorImageCache.set(cacheKey, '')
+      }
+    }
+  }
+
+  return ''
+}
+
+async function hydrateBattleActorImages() {
+  const state = activeBattleState.value
+  if (!state) return
+
+  const token = ++battleActorImageHydrationToken
+  const hydrateList = async (actors = []) => {
+    const nextActors = []
+    let changed = false
+
+    for (const actor of Array.isArray(actors) ? actors : []) {
+      if (!actor || typeof actor !== 'object') {
+        nextActors.push(actor)
+        continue
+      }
+
+      const imageUrl = await resolveBattleActorDisplayImage(actor)
+      if (token !== battleActorImageHydrationToken) return { actors, changed: false, aborted: true }
+
+      if (imageUrl && (!actor.portraitUrl || !actor.standeeUrl)) {
+        nextActors.push({
+          ...actor,
+          portraitUrl: actor.portraitUrl || imageUrl,
+          standeeUrl: actor.standeeUrl || imageUrl
+        })
+        changed = true
+      } else {
+        nextActors.push(actor)
+      }
+    }
+
+    return { actors: nextActors, changed, aborted: false }
+  }
+
+  const [alliesResult, enemiesResult] = await Promise.all([
+    hydrateList(state.allies),
+    hydrateList(state.enemies)
+  ])
+  if (token !== battleActorImageHydrationToken || alliesResult.aborted || enemiesResult.aborted) return
+  if (!activeBattleState.value || activeBattleState.value !== state) return
+  if (!alliesResult.changed && !enemiesResult.changed) return
+
+  activeBattleState.value = {
+    ...state,
+    allies: alliesResult.actors,
+    enemies: enemiesResult.actors
+  }
+}
+
+function estimateBattleSkillCost(raw = {}, index = 0) {
+  const direct = raw?.cost ?? raw?.c ?? raw?.ap ?? raw?.actionPointCost ?? raw?.行动点 ?? raw?.消耗
+  if (direct !== undefined && direct !== null && direct !== '') {
+    const parsed = Number(direct)
+    return Math.min(6, Math.max(1, Number.isFinite(parsed) ? Math.floor(parsed) : 1))
+  }
+
+  const text = [
+    raw?.name,
+    raw?.n,
+    raw?.技能名称,
+    raw?.名称,
+    raw?.description,
+    raw?.d,
+    raw?.技能描述,
+    raw?.描述,
+    raw?.effect,
+    raw?.效果
+  ].map(value => String(value ?? '')).join(' ')
+  const power = Number(raw?.power ?? raw?.威力 ?? raw?.damage ?? raw?.伤害 ?? raw?.level ?? raw?.等级)
+  let score = 1
+  if (/终极|禁咒|奥义|绝技|毁灭|星坠|陨星|爆裂|爆炎|群体|全体|复活|无敌/.test(text)) score += 3
+  if (/高级|强力|重击|连击|爆|大|群|范围|治疗|护盾|结界|控制|束缚/.test(text)) score += 2
+  if (/普通|基础|轻击|小|侦查|步法/.test(text)) score -= 1
+  if (Number.isFinite(power)) score += power >= 100 ? 3 : power >= 60 ? 2 : power >= 30 ? 1 : 0
+  if (index >= 6) score += 1
+  return Math.min(6, Math.max(1, score))
+}
+
+function normalizeBattleSkill(raw = {}, index = 0) {
+  if (!raw || typeof raw !== 'object') {
+    raw = { name: String(raw || `技能${index + 1}`) }
+  }
+  const name = String(raw.name ?? raw.n ?? raw.技能名称 ?? raw.名称 ?? `技能${index + 1}`).trim()
+  return {
+    ...raw,
+    id: String(raw.id ?? raw.i ?? raw.skillId ?? raw.技能ID ?? name),
+    name,
+    description: String(raw.description ?? raw.d ?? raw.技能描述 ?? raw.描述 ?? '').trim(),
+    iconUrl: String(raw.iconUrl ?? raw.ico ?? raw.icon ?? raw.图标 ?? raw.图片 ?? raw.skillIcon ?? raw.技能图标 ?? raw.图标URL ?? raw.iconPath ?? '').trim(),
+    cost: estimateBattleSkillCost(raw, index)
+  }
+}
+
+function readBattlePayloadList(payload = {}, keys = []) {
+  for (const key of keys) {
+    if (payload[key] !== undefined) return payload[key]
+  }
+  return undefined
+}
+
+function normalizeBattleState(payload = {}, previous = null) {
+  const safePayload = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}
+  const safePrevious = previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {}
+  const previousLog = normalizeBattleLog(safePrevious.log)
+  const nextLog = normalizeBattleLog(safePayload.log || safePayload.logs || safePayload.l || safePayload.日志)
+  const allies = normalizeBattleList(readBattlePayloadList(safePayload, ['allies', 'ally', 'a', '我方', '我方人员', '战斗方']))
+  const enemies = normalizeBattleList(readBattlePayloadList(safePayload, ['enemies', 'enemy', 'e', '敌方', '敌对方', '敌方人员']))
+  const maxActionPoints = Math.min(6, Number(safePayload.actionPointMax ?? safePayload.maxActionPoints ?? safePayload.maxAp ?? safePayload.apMax ?? safePayload.apm ?? safePrevious.actionPointMax ?? 6) || 6)
+  const previousRound = Number(safePrevious.round ?? 1) || 1
+  const nextRound = Number(safePayload.round ?? safePayload.r ?? safePayload.回合 ?? safePrevious.round ?? 1) || 1
+  const explicitActionPoints = safePayload.actionPoints ?? safePayload.currentActionPoints ?? safePayload.ap ?? safePayload.行动点
+  const defaultActionPoints = nextRound > previousRound
+    ? Math.min(maxActionPoints, (Number(safePrevious.actionPoints) || maxActionPoints) + 1)
+    : Number(safePrevious.actionPoints ?? maxActionPoints)
+  const payloadSkills = readBattlePayloadList(safePayload, ['skills', 'skill', 's', '技能', '技能列表'])
+  const playerSkills = playerData.value?.技能列表 || playerData.value?.skills || props.characterData?.技能列表 || props.characterData?.skills || []
+
+  return {
+    ...safePrevious,
+    ...safePayload,
+    battleId: String(safePayload.battleId || safePayload.bid || safePayload.id || safePrevious.battleId || `battle-${Date.now()}`),
+    round: nextRound,
+    roundTotal: Number(safePayload.roundTotal ?? safePayload.totalRounds ?? safePayload.rt ?? safePayload.tr ?? safePayload.总回合 ?? safePrevious.roundTotal ?? 5) || 5,
+    phase: String(safePayload.phase || safePayload.ph || safePayload.阶段 || 'player'),
+    playerId: String(safePayload.playerId || safePayload.pid || safePayload.玩家 || safePrevious.playerId || 'player'),
+    allies: allies.length ? allies.map((item, index) => normalizeBattleActor(item, 'ally', index)) : (normalizeBattleList(safePrevious.allies).length ? normalizeBattleList(safePrevious.allies).map((item, index) => normalizeBattleActor(item, 'ally', index)) : [createPlayerBattleActor()]),
+    enemies: enemies.length ? enemies.map((item, index) => normalizeBattleActor(item, 'enemy', index)) : normalizeBattleList(safePrevious.enemies).map((item, index) => normalizeBattleActor(item, 'enemy', index)),
+    skills: (Array.isArray(payloadSkills) || (payloadSkills && typeof payloadSkills === 'object'))
+      ? normalizeBattleList(payloadSkills).map(normalizeBattleSkill)
+      : Array.isArray(safePrevious.skills)
+        ? safePrevious.skills.map(normalizeBattleSkill)
+        : Array.isArray(playerSkills)
+          ? playerSkills.map(normalizeBattleSkill)
+          : [],
+    actionPoints: Math.min(maxActionPoints, explicitActionPoints !== undefined ? Number(explicitActionPoints) || maxActionPoints : defaultActionPoints),
+    actionPointMax: maxActionPoints,
+    log: nextLog.length ? nextLog : previousLog
+  }
+}
+
+function appendBattleLog(entries = []) {
+  if (!activeBattleState.value) return
+  const normalizedEntries = normalizeBattleLog(Array.isArray(entries) ? entries : [entries])
+  if (!normalizedEntries.length) return
+  activeBattleState.value = {
+    ...activeBattleState.value,
+    log: [...normalizeBattleLog(activeBattleState.value.log), ...normalizedEntries]
+  }
+}
+
+function normalizeBattleStatusForVariable(statuses = []) {
+  const source = Array.isArray(statuses) ? statuses : (statuses ? [statuses] : [])
+  const names = source
+    .map(status => String((status?.name ?? status?.n ?? status?.名称 ?? status) || '').trim())
+    .filter(Boolean)
+  return names.length ? names.join('、') : '正常'
+}
+
+function normalizeBattleSkillForVariable(skill = {}, index = 0) {
+  const source = skill && typeof skill === 'object' ? skill : { name: String(skill || `技能${index + 1}`) }
+  const iconValue = String(source.iconUrl ?? source.ico ?? source.icon ?? source.图标 ?? source.图片 ?? source.skillIcon ?? source.技能图标 ?? source.图标URL ?? source.iconPath ?? '').trim()
+  const normalized = {
+    技能名称: String(source.name ?? source.n ?? source.技能名称 ?? source.名称 ?? `技能${index + 1}`).trim(),
+    技能类型: source.技能类型 || source.type || '主动',
+    技能等级: Number(source.技能等级 ?? source.level ?? 1) || 1,
+    技能熟练度: Number(source.技能熟练度 ?? source.proficiency ?? 0) || 0,
+    技能描述: String(source.description ?? source.d ?? source.技能描述 ?? source.描述 ?? '').trim(),
+    技能效果: String(source.effect ?? source.技能效果 ?? source.效果 ?? '').trim(),
+    吟唱时间: source.吟唱时间 || source.castTime || '即时',
+    行动点消耗: Math.min(6, Math.max(1, Number(source.cost ?? source.c ?? source.行动点消耗 ?? 1) || 1))
+  }
+  if (iconValue) normalized.图标 = iconValue
+  return normalized
+}
+
+function getBattleVariableCharacterId(actor = {}, side = '') {
+  const playerAliases = getPlayerBattleAliases()
+  const actorAliases = getBattleActorAliases(actor)
+  if (side === 'ally' && actorAliases.some(alias => playerAliases.includes(alias))) return 'Player'
+
+  const state = variableSystem.getSystemState()
+  const directId = String(actor?.id ?? actor?.i ?? actor?.npcId ?? actor?.characterId ?? '').trim()
+  if (directId && state?.npcs?.[directId]) return directId
+
+  const actorName = normalizeBattleLookupKey(actor?.name ?? actor?.n ?? actor?.姓名 ?? actor?.名称)
+  if (actorName && state?.npcs) {
+    const found = Object.entries(state.npcs).find(([, npc]) => {
+      const npcName = normalizeBattleLookupKey(npc?.姓名 ?? npc?.name ?? npc?.名称)
+      return npcName && npcName === actorName
+    })
+    if (found) return found[0]
+  }
+
+  return directId || ''
+}
+
+function buildBattleVariableCharacterUpdate(actor = {}, side = '', options = {}) {
+  const hp = Math.max(0, Math.floor(Number(actor.hp ?? actor.h ?? 0) || 0))
+  const maxHp = Math.max(1, Math.floor(Number((actor.maxHp ?? actor.mhp ?? actor.hpMax ?? hp) || 1) || 1))
+  const mp = Math.max(0, Math.floor(Number(actor.mp ?? actor.m ?? 0) || 0))
+  const maxMp = Math.max(1, Math.floor(Number((actor.maxMp ?? actor.mmp ?? actor.mpMax ?? mp) || 1) || 1))
+  const statusText = normalizeBattleStatusForVariable(actor.statuses ?? actor.st ?? actor.状态)
+  const name = String(actor.name ?? actor.n ?? actor.姓名 ?? actor.名称 ?? '').trim()
+  const skills = Array.isArray(options.skills)
+    ? options.skills.map(normalizeBattleSkillForVariable)
+    : Array.isArray(actor.skills ?? actor.s ?? actor.技能列表)
+      ? (actor.skills ?? actor.s ?? actor.技能列表).map(normalizeBattleSkillForVariable)
+      : undefined
+
+  const update = {
+    姓名: name,
+    name,
+    性别: actor.gender ?? actor.sx ?? actor.性别 ?? '',
+    等级: actor.level ?? actor.lv ?? actor.等级 ?? 1,
+    人物分类: side === 'enemy' ? '在场' : (actor.人物分类 || actor.category || '在场'),
+    属性: {
+      ...(actor.属性 || actor.attributes || {}),
+      HP: `${hp}/${maxHp}`,
+      MP: `${mp}/${maxMp}`,
+      状态: statusText
+    },
+    当前行动: options.currentAction || actor.当前行动 || actor.currentAction || '卷入战斗'
+  }
+
+  if (skills && skills.length) update.技能列表 = skills
+  if (actor.portraitUrl || actor.avatarUrl || actor.ava || actor.头像) update.头像 = actor.portraitUrl || actor.avatarUrl || actor.ava || actor.头像
+  if (actor.standeeUrl || actor.imageUrl || actor.img || actor.立绘 || actor.形象) update.立绘 = actor.standeeUrl || actor.imageUrl || actor.img || actor.立绘 || actor.形象
+  if (options.innerThoughts) update.内心想法 = options.innerThoughts
+  return update
+}
+
+function syncBattleStateToVariables(state = activeBattleState.value, options = {}) {
+  if (!state || typeof state !== 'object') return
+  const allies = Array.isArray(state.allies) ? state.allies : []
+  const enemies = Array.isArray(state.enemies) ? state.enemies : []
+  const playerIndex = getBattlePlayerActorIndex(state)
+  const playerSkills = Array.isArray(state.skills) ? state.skills : []
+  let syncedCount = 0
+
+  const syncActor = (actor, side, index) => {
+    const characterId = getBattleVariableCharacterId(actor, side)
+    const isPlayer = characterId === 'Player' || characterId === 'player'
+    const update = buildBattleVariableCharacterUpdate(actor, side, {
+      skills: isPlayer && playerSkills.length ? playerSkills : undefined,
+      currentAction: options.currentAction
+    })
+
+    if (isPlayer) {
+      variableSystem.updateCharacterData('Player', update)
+      syncedCount += 1
+      return
+    }
+
+    if (characterId) {
+      const variableState = variableSystem.getSystemState()
+      if (variableState?.npcs?.[characterId]) {
+        variableSystem.updateCharacterData(characterId, update)
+      } else if (typeof variableSystem.addCharacter === 'function') {
+        variableSystem.addCharacter({
+          id: characterId,
+          ...update,
+          name: update.姓名 || update.name || `战斗角色${index + 1}`
+        })
+      }
+      syncedCount += 1
+    }
+  }
+
+  allies.forEach((actor, index) => {
+    syncActor(actor, 'ally', index)
+  })
+  enemies.forEach((actor, index) => {
+    syncActor(actor, 'enemy', index)
+  })
+
+  if (syncedCount > 0 && options.log !== false) {
+    appendBattleLog([{ tone: 'info', text: `变量同步：已同步 ${syncedCount} 名战斗人物的状态。` }])
+  }
+}
+
+function syncBattleActionToVariables(action = {}) {
+  if (!action || typeof action !== 'object') return
+  const characterId = getBattleVariableCharacterId({
+    id: action.actorId,
+    name: action.actorName,
+    side: action.side
+  }, action.side)
+  if (!characterId) return
+
+  const speech = String(action.speech || action.say || '').trim()
+  const movement = String(action.movement || action.act || action.description || '').trim()
+  const innerThoughts = String(action.innerThoughts || action.thoughts || action.th || action.内心想法 || '').trim()
+  const skillName = String(action.skillName || action.sk || '行动').trim()
+  const update = {}
+  if (movement || skillName) {
+    update.当前行动 = [movement, skillName && skillName !== '行动' ? `使用 ${skillName}` : ''].filter(Boolean).join('；')
+  }
+  if (innerThoughts) {
+    update.内心想法 = innerThoughts
+  } else if (speech) {
+    update.内心想法 = `战斗中刚说出「${speech.slice(0, 80)}」，情绪与意图随战况变化。`
+  }
+
+  if (Object.keys(update).length) {
+    variableSystem.updateCharacterData(characterId, update)
+  }
+}
+
+function buildBattleInitializationSummary(state = activeBattleState.value, initLog = []) {
+  const safeState = state && typeof state === 'object' ? state : {}
+  const allies = normalizeBattleList(safeState.allies)
+  const enemies = normalizeBattleList(safeState.enemies)
+  const skills = normalizeBattleList(safeState.skills)
+  const actionPoints = Number(safeState.actionPoints ?? safeState.currentActionPoints ?? safeState.ap ?? 0) || 0
+  const actionPointMax = Number(safeState.actionPointMax ?? safeState.maxActionPoints ?? safeState.apMax ?? 0) || 0
+  const initializedItems = [
+    `我方单位：${allies.length || 0} 名`,
+    `敌方单位：${enemies.length || 0} 名`,
+    `玩家技能：${skills.length || 0} 个`,
+    `行动点：${actionPoints}/${actionPointMax || actionPoints || 0}`,
+    `当前回合：第 ${Number(safeState.round ?? 1) || 1} 回合`
+  ]
+
+  const logItems = normalizeBattleLog(initLog).map(entry => entry.text).filter(Boolean).slice(0, 3)
+  return {
+    items: initializedItems,
+    notes: logItems
+  }
+}
+
+function applyBattlePayloadFromText(text = '') {
+  if (!isBattleSystemEnabled()) return false
+  const payloads = extractBattleTagPayloads(text)
+  if (!payloads.length) return false
+  const payload = payloads[payloads.length - 1]
+  activeBattleState.value = normalizeBattleState(payload, activeBattleState.value)
+  return true
+}
+
+function finalizeBattleTaggedText(text = '') {
+  const hasBattleSyntax = hasBattleTags(text)
+  const hasBattlePayload = hasBattleSyntax && extractBattleTagPayloads(text).length > 0
+  const visibleText = stripBattleTags(text)
+  return {
+    hasBattleSyntax,
+    hasBattlePayload,
+    text: normalizeMarkdownFenceContent(text)
+  }
+}
+
+function buildBattleSnapshotForPrompt() {
+  return JSON.stringify(activeBattleState.value || {}, null, 2)
+}
+
+function getRecentBattleStoryContext(limit = 3) {
+  const entries = Array.isArray(storyHistory.value) ? storyHistory.value : []
+  return entries
+    .filter(entry => entry && ['assistant', 'user'].includes(entry.role))
+    .slice(-Math.max(1, limit))
+    .map((entry, index) => ({
+      i: index + 1,
+      role: entry.role === 'user' ? 'player' : 'story',
+      text: stripBattleTags(normalizeMarkdownFenceContent(entry.content || '')).slice(0, 1800)
+    }))
+    .filter(entry => entry.text)
+}
+
+function getBattleVariableSnapshotForPrompt() {
+  try {
+    const snapshot = typeof variableSystem.createAliasedSnapshot === 'function'
+      ? variableSystem.createAliasedSnapshot()
+      : typeof variableSystem.createPromptSnapshot === 'function'
+        ? variableSystem.createPromptSnapshot()
+        : variableSystem.getSystemState()
+    return JSON.parse(JSON.stringify(snapshot || {}))
+  } catch (error) {
+    return {}
+  }
+}
+
+const BATTLE_VARIABLE_OMIT_KEY_PATTERN = /(事迹|履历|传记|经历|回忆|记忆|日志|正文|剧情正文|历史正文|story|history|deed|biography|memoir|memory|log|transcript)/i
+
+function pruneBattleVariableSnapshot(value, depth = 0) {
+  if (depth > 8) return undefined
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, 80)
+      .map(item => pruneBattleVariableSnapshot(item, depth + 1))
+      .filter(item => item !== undefined)
+  }
+  if (!value || typeof value !== 'object') return value
+
+  const result = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (BATTLE_VARIABLE_OMIT_KEY_PATTERN.test(String(key))) continue
+    const next = pruneBattleVariableSnapshot(item, depth + 1)
+    if (next !== undefined) result[key] = next
+  }
+  return result
+}
+
+function getBattleVariableReferenceSnapshot() {
+  return pruneBattleVariableSnapshot(getBattleVariableSnapshotForPrompt()) || {}
+}
+
+function getBattlePlaceholderActors(state = activeBattleState.value) {
+  const actors = [
+    ...(Array.isArray(state?.allies) ? state.allies : []),
+    ...(Array.isArray(state?.enemies) ? state.enemies : [])
+  ]
+  return actors
+    .filter(actor => actor?.isBattlePlaceholder || actor?.battleGenerated)
+    .map(actor => ({
+      id: actor.id,
+      n: actor.name,
+      side: actor.side || '',
+      hp: actor.hp,
+      mhp: actor.maxHp,
+      mp: actor.mp,
+      mmp: actor.maxMp
+    }))
+}
+
+const DEFAULT_BATTLE_ACTION_PROMPT = [
+  '任务：你是战斗行动分配器。本次只为 user.actorState 这一名角色生成一个本轮行动。',
+  '【当前战斗状态】\n{{state}}',
+  '【变量快照】\n{{variables}}',
+  '【玩家行动】\n{{playerActions}}',
+  '【本轮已分配行动】\n{{historyActions}}',
+  '【当前行动者 actorState】\n{{actorState}}',
+  '【额外指令】\n{{instruction}}',
+  '输出格式：只输出 <xd> 与 </xd> 包裹的一个合法 JSON 对象，不要 Markdown、不要代码块、不要解释、不要 <battle> 标签。',
+  '正确输出形态：<xd>{"a":{...},"l":[...]}</xd>。标签外不能有任何文字。',
+  'JSON Schema：{"a":{"aid":"行动者ID","an":"行动者名","tid":"目标ID","tn":"目标名","sk":"技能名或普通行动","say":"台词，可为空字符串","th":"内心想法，可为空字符串","act":"可见动作，必须具体","x":"一句完整行动描述"},"l":[{"t":"enemy|ally|info","x":"日志文本"}]}',
+  '必填规则：a 必须存在；aid/an 必须等于 actorState；act 和 x 不能为空；tid/tn 必须来自 state 中仍有 HP 的合理目标，不能选择已倒下目标。',
+  '行为规则：参考 state、variables、playerActions、historyActions 和 actorState；不要重复 historyActions 中刚发生过的同质行动；不要写结算结果、扣血数值、治疗数值或状态变化，只描述意图与动作。',
+  '台词规则：say 只写角色真正说出口的话，没有就写 ""；th 写由当前互动触发的内心想法，没有就写 ""；不要把动作塞进 say。',
+  '失败兜底：如果无法判断技能，就让 sk="普通行动"，act 写谨慎移动/防御/观察等合理动作，仍然必须返回完整 JSON。',
+  '示例：<xd>{"a":{"aid":"dark_swordman","an":"黑暗魔剑士","tid":"player","tn":"吴","sk":"暗影斩","say":"到此为止。","th":"他的防御出现了空隙，必须趁现在压制。","act":"举剑突进，斩向吴的肩侧。","x":"黑暗魔剑士对吴使用暗影斩，举剑突进斩向吴的肩侧。"},"l":[{"t":"enemy","x":"黑暗魔剑士低吼一声，挥剑压近。"}]}</xd>'
+].join('\n')
+const DEFAULT_BATTLE_SETTLEMENT_PROMPT = [
+  '任务：你是战斗结算器。根据当前 state 与本轮 roundActions，结算本轮后的完整战斗状态。',
+  '【当前战斗状态】\n{{state}}',
+  '【变量快照】\n{{variables}}',
+  '【玩家补充行动描述】\n{{playerNote}}',
+  '【本轮全部行动 roundActions】\n{{roundActions}}',
+  '【额外指令】\n{{instruction}}',
+  '输出格式：只输出 <xd> 与 </xd> 包裹的一个合法 JSON 对象，不要 Markdown、不要代码块、不要解释、不要 <battle> 标签。',
+  '正确输出形态：<xd>{"bid":"...","r":2,...}</xd>。标签外不能有任何文字。',
+  '顶层 Schema：{"bid":"战斗ID","r":下一回合数,"ph":"player|enemy|settlement|ended","pid":"玩家ID","ap":玩家行动点,"apMax":行动点上限,"a":[我方人物],"e":[敌方人物],"s":[玩家技能],"chg":[变化明细],"l":[日志]}',
+  '人物 Schema：{"id":"角色ID","n":"姓名","lv":等级,"h":当前HP,"mhp":最大HP,"m":当前MP,"mmp":最大MP,"sx":"性别","img":"立绘URL或空","ava":"头像URL或空","st":["状态"]}。a/e 必须返回完整数组，不能只返回变化角色。',
+  '技能 Schema：{"id":"技能ID","n":"技能名","d":"描述","ico":"图标或空","c":行动点消耗}。s 必须保留玩家可用技能，未知时沿用 state.skills。',
+  '变化 Schema：{"tid":"目标ID","tn":"目标名","side":"ally|enemy","h":结算后HP,"m":结算后MP,"dh":HP变化,"dm":MP变化,"st":["结算后状态"],"x":"变化说明"}。所有 HP/MP/状态变化都必须写入 chg。',
+  '数值规则：h/m 不能小于 0，不能超过 mhp/mmp；伤害 dh 为负数，治疗 dh 为正数；消耗 dm 为负数，恢复 dm 为正数。',
+  '资源规则：玩家技能蓝耗按 c*10 扣除；玩家无行动/等待时额外回复 20 MP；进入玩家阶段时 ap 在当前剩余基础上回复 1，若无行动则回复 2，不能超过 apMax。',
+  '一致性规则：a/e 中的 h/m/st 必须和 chg、l 完全一致；l 只写本轮结果，不要复述旧日志；不能编造未在 roundActions 中发生的行动。',
+  '回合规则：若战斗未结束，ph 通常返回 "player" 且 r 至少为当前回合；敌方全灭 ph="ended"；玩家倒下 ph="ended"。',
+  '示例：<xd>{"bid":"demo","r":2,"ph":"player","pid":"player","ap":3,"apMax":6,"a":[{"id":"player","n":"吴","lv":7,"h":82,"mhp":100,"m":30,"mmp":50,"sx":"male","img":"","ava":"","st":[]}],"e":[{"id":"dark_swordman","n":"黑暗魔剑士","lv":1,"h":45,"mhp":160,"m":60,"mmp":80,"sx":"male","img":"","ava":"","st":["流血"]}],"s":[],"chg":[{"tid":"player","tn":"吴","side":"ally","h":82,"m":30,"dh":-18,"dm":0,"st":[],"x":"吴受到18点伤害。"}],"l":[{"t":"damage","x":"吴受到18点伤害。"}]}</xd>'
+].join('\n')
+
+const initializedBattleKeys = new Set()
+const summarizedBattleKeys = new Set()
+const battleSpeechTimers = new Map()
+
+function notifyBattleApiError(stage = '处理', error = null) {
+  const message = String(error?.message || error || '未知错误').trim()
+  notifyRuntimeLog(`战斗${stage}失败：${message}`, 'error', 5000, { source: 'battle_system' })
+}
+
+function setBattleProcessingStatus(status = null) {
+  if (!status || (Array.isArray(status) && status.length === 0)) {
+    battleProcessingStatus.value = null
+    return
+  }
+  const normalizeStatus = (item = {}) => ({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    actorId: String(item.actorId || ''),
+    actorName: String(item.actorName || item.name || ''),
+    text: String(item.text || '').trim(),
+    phase: String(item.phase || item.kind || '').trim()
+  })
+  if (Array.isArray(status)) {
+    battleProcessingStatus.value = {
+      items: status.map(normalizeStatus)
+    }
+    return
+  }
+  battleProcessingStatus.value = normalizeStatus(status)
+}
+
+function showBattleSpeech(actorName = '', text = '', actionText = '') {
+  const speechText = String(text || '').trim()
+  if (!speechText) return
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  const nextBubble = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    actorName: String(actorName || '角色').trim(),
+    text: speechText,
+    actionText: String(actionText || '').trim()
+  }
+  nextBubble.id = id
+  const current = Array.isArray(battleSpeech.value) ? battleSpeech.value : []
+  battleSpeech.value = [...current, nextBubble].slice(-5)
+  const timer = window.setTimeout(() => {
+    battleSpeech.value = (Array.isArray(battleSpeech.value) ? battleSpeech.value : [])
+      .filter(item => item?.id !== id)
+    battleSpeechTimers.delete(id)
+  }, 5000)
+  battleSpeechTimers.set(id, timer)
+}
+
+function clearBattleSpeechBubbles() {
+  battleSpeechTimers.forEach(timer => window.clearTimeout(timer))
+  battleSpeechTimers.clear()
+  battleSpeech.value = []
+}
+
+function readBattleActorHp(actor = {}) {
+  const hp = Number(actor?.hp ?? actor?.h ?? actor?.生命 ?? actor?.血量 ?? 0)
+  return Number.isFinite(hp) ? hp : 0
+}
+
+function getBattleEndReason(state = activeBattleState.value) {
+  if (!state) return ''
+  const enemies = Array.isArray(state.enemies) ? state.enemies : []
+  const playerActor = getBattlePlayerActorFromState(state)
+  const phase = normalizeBattlePhaseName(state.phase || state.ph)
+  const logText = normalizeBattleLog(state.log).map(item => item.text).join('\n')
+
+  if (enemies.length > 0 && enemies.every(enemy => readBattleActorHp(enemy) <= 0)) return 'victory'
+  if (playerActor && readBattleActorHp(playerActor) <= 0) return 'defeat'
+  if (/敌方全灭|战斗胜利/i.test(logText)) return 'victory'
+  if (/玩家倒下|战斗失败|败北/i.test(logText)) return 'defeat'
+  if (phase === 'ended') {
+    if (/敌方全灭|战斗胜利|胜利|victory/i.test(logText)) return 'victory'
+    if (/玩家倒下|战斗失败|败北|defeat/i.test(logText)) return 'defeat'
+    return 'ended'
+  }
+  return ''
+}
+
+function buildBattleEndFallbackText(reason = '', state = activeBattleState.value) {
+  const reasonText = reason === 'victory'
+    ? '胜利'
+    : reason === 'retreat'
+      ? '撤退'
+      : reason === 'defeat'
+        ? '败北'
+        : '结束'
+  const logs = normalizeBattleLog(state?.log).map(item => `- ${item.text}`).join('\n')
+  return [
+    `【战斗${reasonText}】请根据以下战斗日志总结战斗成果，并继续推进剧情。`,
+    logs ? `\n\n战斗日志：\n${logs}` : ''
+  ].join('').trim()
+}
+
+function getBattlePayloadIdentity(payload = {}) {
+  return String(payload?.battleId || payload?.bid || payload?.id || payload?.name || payload?.n || '').trim()
+}
+
+function replaceBattleTagInContent(content = '', sourceTag = '', replacement = '', state = activeBattleState.value) {
+  const source = String(sourceTag || '').trim()
+  const resultText = String(replacement || '').trim()
+  if (!content || !resultText) return { text: content, replaced: false }
+
+  if (source && content.includes(source)) {
+    return { text: content.replace(source, resultText), replaced: true }
+  }
+
+  const targetIdentity = getBattlePayloadIdentity(activeBattleSourcePayload.value || state || {})
+  let replaced = false
+  const nextText = String(content).replace(/<(batter|battle)\b[^>]*>([\s\S]*?)<\/\1>/i, (full, tagName, inner) => {
+    if (replaced) return full
+    const payload = parseBattleJson(inner)
+    const payloadIdentity = getBattlePayloadIdentity(payload || {})
+    if (!targetIdentity || !payloadIdentity || payloadIdentity === targetIdentity) {
+      replaced = true
+      return resultText
+    }
+    return full
+  })
+
+  return { text: nextText, replaced }
+}
+
+function replaceActiveBattleTagWithSummary(summaryText = '', state = activeBattleState.value) {
+  const resultText = String(summaryText || '').trim()
+  if (!resultText) return false
+
+  const meta = activeBattleSourceMeta.value || {}
+  const sourceTag = String(meta.source || '').trim()
+  const targetMessageId = meta.messageId
+  const history = Array.isArray(storyHistory.value) ? storyHistory.value : []
+
+  const candidateIndexes = []
+  if (targetMessageId !== null && targetMessageId !== undefined && targetMessageId !== '') {
+    const directIndex = history.findIndex(message => String(message?.id ?? '') === String(targetMessageId))
+    if (directIndex >= 0) candidateIndexes.push(directIndex)
+  }
+  history.forEach((message, index) => {
+    if (message?.role === 'assistant' && typeof message.content === 'string' && hasBattleTags(message.content) && !candidateIndexes.includes(index)) {
+      candidateIndexes.push(index)
+    }
+  })
+
+  for (const index of candidateIndexes) {
+    const message = history[index]
+    if (!message || typeof message.content !== 'string') continue
+    const replaced = replaceBattleTagInContent(message.content, sourceTag, resultText, state)
+    if (!replaced.replaced) continue
+
+    storyHistory.value[index] = {
+      ...message,
+      content: replaced.text,
+      _streaming: false
+    }
+    notifyStoryHistoryChangeSync()
+    return true
+  }
+
+  return false
+}
+
+function finishBattleLocally(reason = '', state = activeBattleState.value, summaryOverride = '') {
+  if (!state) return false
+  const summaryText = String(summaryOverride || '').trim() ||
+    buildBattleEndFallbackText(reason || getBattleEndReason(state) || 'ended', state)
+  const replaced = replaceActiveBattleTagWithSummary(summaryText, state)
+  if (!replaced) {
+    notifyRuntimeLog('战斗已结束，但未找到可替换的 <battle> 标签。', 'warning', 4000, { source: 'battle_summary' })
+  }
+  activeBattleState.value = null
+  activeBattleSourcePayload.value = null
+  activeBattleSourceMeta.value = null
+  battlePreInitializationVariableSnapshot.value = null
+  battleInitializationStatus.value = null
+  battleMinimized.value = false
+  return replaced
+}
+
+async function summarizeEndedBattle(reason = '', state = activeBattleState.value) {
+  if (!state || battleSummaryBusy.value) return false
+  const battleKey = `${state.battleId || state.bid || 'battle'}:summary`
+  if (summarizedBattleKeys.has(battleKey)) {
+    finishBattleLocally(reason || getBattleEndReason(state), state)
+    await saveGameState({ immediate: true })
+    return true
+  }
+  summarizedBattleKeys.add(battleKey)
+  battleSummaryBusy.value = true
+  battleActionBusy.value = true
+
+  try {
+    const settings = normalizeBattleSystemSettings(battleSettings.value)
+    const response = await requestBattleAi([
+      {
+        role: 'system',
+        content: [
+          '你是 TRPG 战斗结束总结器。',
+          '根据战斗状态和战斗日志，总结本场战斗成果，输出一段可直接发送给剧情 AI 的玩家输入文本。',
+          '必须包含：胜负结果、主要行动、伤亡/血量变化、获得或损失、后续剧情承接。不要输出 JSON，不要 Markdown 标题。'
+        ].join('\n')
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          reason,
+          state,
+          log: normalizeBattleLog(state.log)
+        }, null, 2)
+      }
+    ], settings.settlementApiPresetId)
+
+    const text = typeof response === 'string' ? response : (response?.content || '')
+    const fallback = buildBattleEndFallbackText(reason, state)
+    const summaryText = (stripBattleTags(text) || fallback).trim()
+    finishBattleLocally(reason, state, summaryText)
+    await saveGameState({ immediate: true })
+    return true
+  } catch (error) {
+    notifyBattleApiError('总结', error)
+    appendBattleLog([{ tone: 'damage', text: `战斗总结失败：${error?.message || '未知错误'}` }])
+    const fallbackSummary = buildBattleEndFallbackText(reason, {
+      ...state,
+      log: [
+        ...normalizeBattleLog(state?.log),
+        { tone: 'damage', text: `战斗总结失败：${error?.message || '未知错误'}` }
+      ]
+    })
+    finishBattleLocally(reason, state, fallbackSummary)
+    await saveGameState({ immediate: true })
+    return true
+  } finally {
+    battleSummaryBusy.value = false
+    battleActionBusy.value = false
+  }
+}
+
+async function maybeSummarizeEndedBattle(state = activeBattleState.value) {
+  const reason = getBattleEndReason(state)
+  if (!reason) return false
+  await summarizeEndedBattle(reason, state)
+  return true
+}
+
+async function initializeBattleStateFromAi(sourcePayload = {}, options = {}) {
+  const state = activeBattleState.value
+  if (!state || battleInitializationBusy.value) return
+
+  const battleKey = `${state.battleId || sourcePayload?.battleId || sourcePayload?.bid || 'battle'}:init`
+  if (!options.force && initializedBattleKeys.has(battleKey)) return
+  initializedBattleKeys.add(battleKey)
+
+  battleInitializationBusy.value = true
+  battleInitializationStatus.value = {
+    id: `${battleKey}:${Date.now()}`,
+    phase: 'loading',
+    title: '战斗初始化',
+    text: '正在初始化中....',
+    items: [
+      '读取战斗标签与最近剧情',
+      '校准在场人物、生命与魔力',
+      '生成技能与行动点'
+    ]
+  }
+  const settings = normalizeBattleSystemSettings(battleSettings.value)
+  battleSettings.value = settings
+  appendBattleLog([{ tone: 'info', text: '战斗初始化：正在校准在场人物与技能行动点。' }])
+
+  try {
+    const response = await requestBattleAi([
+      {
+        role: 'system',
+        content: [
+          '你是战斗初始化器。根据战斗标签、最近 3 层正文和变量快照，补齐战斗界面所需数据。',
+          '只输出合法 JSON，不要 Markdown，不要解释。',
+          '必须使用短键格式：bid=战斗ID，r=回合，ph=阶段，pid=玩家ID，a=我方数组，e=敌方数组，s=玩家技能数组，ap=当前行动点，apMax=行动点上限，l=日志。',
+          '变量快照是优先真源：优先沿用 variables.player 与 variables.npcs 中已有姓名、等级、HP、MP、状态、技能、性格、内心想法和当前位置；只有缺失时才合理补齐。',
+          '必须根据玩家信息、等级、职业、种族、天赋、属性与实力补齐玩家技能 s；技能要符合当前强度，不能凭空给出超越玩家实力的能力。',
+          '人物字段短键：id,n,lv,h,mhp,m,mmp,sx,img,ava,st。若战斗标签中出现的人物在变量中缺失，必须创建合理人物数据并在 a/e 中返回；id 要稳定，方便写回 /npcs。',
+          '技能字段短键：id,n,d,ico,c。c 是行动点消耗，1-6 的整数，越强的技能消耗越高，不能超过 6。',
+          '本次初始化会作为一次变量更新落库：请返回完整、可写回变量的人物数值，不要返回半成品人物。不要删除已在战斗标签中出现的人物；缺失头像或立绘可以留空，前端会使用默认立绘。'
+        ].join('\n')
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          tag: sourcePayload,
+          state,
+          recentText: getRecentBattleStoryContext(3),
+          variables: getBattleVariableReferenceSnapshot(),
+          missingActors: getBattlePlaceholderActors(state),
+          player: createPlayerBattleActor()
+        }, null, 2)
+      }
+    ], settings.initializationApiPresetId)
+
+    const text = typeof response === 'string' ? response : (response?.content || '')
+    const initializedPayload = parseBattleJson(text)
+
+    if (initializedPayload) {
+      const currentLog = normalizeBattleLog(activeBattleState.value?.log)
+      const initLog = normalizeBattleLog(initializedPayload.log || initializedPayload.logs || initializedPayload.l)
+      activeBattleState.value = normalizeBattleState({
+        ...initializedPayload,
+        log: initLog.length ? [...currentLog, ...initLog] : currentLog
+      }, activeBattleState.value)
+      syncBattleStateToVariables(activeBattleState.value, {
+        source: 'initialization',
+        currentAction: '进入战斗',
+        log: false
+      })
+      const summary = buildBattleInitializationSummary(activeBattleState.value, initLog)
+      battleInitializationStatus.value = {
+        id: `${battleKey}:complete:${Date.now()}`,
+        phase: 'complete',
+        title: '初始化完成',
+        text: '本场战斗数据已完成校准。',
+        items: summary.items,
+        notes: summary.notes
+      }
+      appendBattleLog([{
+        tone: 'info',
+        text: `战斗初始化完成：${summary.items.join('，')}。`
+      }])
+      await maybeSummarizeEndedBattle(activeBattleState.value)
+      await saveGameState({ immediate: true })
+    } else {
+      const fallbackText = stripBattleTags(text) || '初始化完成，但 AI 未返回结构化战斗数据。'
+      appendBattleLog([{ tone: 'info', text: fallbackText }])
+      syncBattleStateToVariables(activeBattleState.value, {
+        source: 'initialization',
+        currentAction: '进入战斗',
+        log: false
+      })
+      battleInitializationStatus.value = {
+        id: `${battleKey}:complete:${Date.now()}`,
+        phase: 'complete',
+        title: '初始化完成',
+        text: fallbackText,
+        items: buildBattleInitializationSummary(activeBattleState.value).items
+      }
+    }
+  } catch (error) {
+    notifyBattleApiError('初始化', error)
+    const errorText = `战斗初始化失败：${error?.message || '未知错误'}`
+    appendBattleLog([{ tone: 'damage', text: errorText }])
+    battleInitializationStatus.value = {
+      id: `${battleKey}:error:${Date.now()}`,
+      phase: 'error',
+      title: '初始化失败',
+      text: errorText,
+      items: ['已保留当前战斗数据，可检查 API 配置后重试。']
+    }
+  } finally {
+    battleInitializationBusy.value = false
+  }
+}
+
+function normalizeBattleSystemSettings(value = {}) {
+  const limit = Number(value?.actionConcurrencyLimit ?? value?.concurrencyLimit ?? 2)
+  return {
+    initializationApiPresetId: String(
+      value?.initializationApiPresetId ??
+      value?.initApiPresetId ??
+      value?.initializeApiPresetId ??
+      value?.battleInitApiPresetId ??
+      ''
+    ).trim(),
+    actionApiPresetId: String(value?.actionApiPresetId ?? value?.actionPresetId ?? '').trim(),
+    settlementApiPresetId: String(value?.settlementApiPresetId ?? value?.settlementPresetId ?? '').trim(),
+    actionConcurrencyLimit: Math.min(12, Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 2)),
+    actionPrompt: String(value?.actionPrompt || value?.actionInstruction || DEFAULT_BATTLE_ACTION_PROMPT).trim() || DEFAULT_BATTLE_ACTION_PROMPT,
+    settlementPrompt: String(value?.settlementPrompt || value?.settlementInstruction || DEFAULT_BATTLE_SETTLEMENT_PROMPT).trim() || DEFAULT_BATTLE_SETTLEMENT_PROMPT
+  }
+}
+
+function handleBattleSettingsChange(settings) {
+  battleSettings.value = normalizeBattleSystemSettings(settings)
+}
+
+function handleBattleInitializationStatusDismiss(id = '') {
+  const currentId = String(battleInitializationStatus.value?.id || '')
+  if (!id || String(id) === currentId) {
+    battleInitializationStatus.value = null
+    saveGameState({ immediate: true })
+  }
+}
+
+function openBattleInitModal(payload = {}, meta = {}) {
+  if (!isBattleSystemEnabled()) return
+  battleInitializationStatus.value = null
+  pendingBattlePayload.value = cloneBattleSerializable(payload, payload)
+  activeBattleSourceMeta.value = {
+    registryKey: String(meta.registryKey || '').trim(),
+    source: String(meta.source || '').trim(),
+    messageId: meta.messageId ?? null
+  }
+  battleInitPresetId.value = battleSettings.value.initializationApiPresetId || ''
+  showBattleInitModal.value = true
+}
+
+function closeBattleInitModal() {
+  if (battleInitializationBusy.value) return
+  showBattleInitModal.value = false
+  pendingBattlePayload.value = null
+  if (!activeBattleState.value) activeBattleSourceMeta.value = null
+}
+
+async function confirmStartBattle() {
+  if (!pendingBattlePayload.value || battleInitializationBusy.value) return
+  const payload = cloneBattleSerializable(pendingBattlePayload.value, pendingBattlePayload.value)
+  battleSettings.value = normalizeBattleSystemSettings({
+    ...battleSettings.value,
+    initializationApiPresetId: battleInitPresetId.value
+  })
+  showBattleInitModal.value = false
+  activeBattleSourcePayload.value = cloneBattleSerializable(payload, payload)
+  captureBattlePreInitializationVariables()
+  activeBattleState.value = normalizeBattleState(payload, activeBattleState.value)
+  await initializeBattleStateFromAi(payload, { force: true })
+  showBattleInitModal.value = false
+  pendingBattlePayload.value = null
+}
+
+async function handleBattleReinitialize(settings = null) {
+  if (battleInitializationBusy.value) return
+  const sourcePayload = cloneBattleSerializable(activeBattleSourcePayload.value || activeBattleState.value, activeBattleState.value)
+  if (!sourcePayload) return
+  if (settings) battleSettings.value = normalizeBattleSystemSettings(settings)
+  const battleKey = `${activeBattleState.value?.battleId || sourcePayload?.battleId || sourcePayload?.bid || 'battle'}:init`
+  initializedBattleKeys.delete(battleKey)
+  battleProcessingStatus.value = null
+  clearBattleSpeechBubbles()
+  battleInitializationStatus.value = null
+  const didRestoreVariables = restoreBattlePreInitializationVariables()
+  activeBattleState.value = normalizeBattleState(sourcePayload, null)
+  appendBattleLog([{
+    tone: 'info',
+    text: didRestoreVariables
+      ? '战斗系统：已回滚上次初始化写入的变量，准备重新初始化。'
+      : '战斗系统：已重置当前战斗，准备重新初始化。'
+  }])
+  await initializeBattleStateFromAi(sourcePayload, { force: true })
+}
+
+function createBattleApiConfig(presetId = '') {
+  const baseConfig = presetId ? getApiConfig(presetId) : store.currentApiConfig
+  return {
+    ...baseConfig,
+    stream: false,
+    skipPromptBuild: true,
+    max_tokens: Math.max(1200, Number(baseConfig?.max_tokens) || 0),
+    temperature: 0.35
+  }
+}
+
+function normalizeBattleAiMessages(messages = []) {
+  const systemParts = []
+  const userParts = []
+
+  for (const item of Array.isArray(messages) ? messages : []) {
+    const rawRole = String(item?.role || 'user').toLowerCase()
+    const content = String(item?.content ?? '').trim()
+    if (!content) continue
+
+    if (rawRole === 'system') {
+      systemParts.push(content)
+    } else if (rawRole === 'assistant') {
+      userParts.push(`【历史助手】\n${content}`)
+    } else {
+      userParts.push(content)
+    }
+  }
+
+  const normalized = []
+  if (systemParts.length) {
+    normalized.push({ role: 'system', content: systemParts.join('\n\n') })
+  }
+  normalized.push({
+    role: 'user',
+    content: userParts.join('\n\n') || '请根据系统指令继续。'
+  })
+  return normalized
+}
+
+function isEmptyBattleAiResponseError(error) {
+  return /API 返回内容为空|choices\s*[:=]?\s*\[\]/i.test(String(error?.message || ''))
+}
+
+function sanitizeBattleApiConfigForConsole(config = {}) {
+  if (!config || typeof config !== 'object') return {}
+  return {
+    provider: config.provider || '',
+    url: config.url || '',
+    useProxy: config.useProxy === true,
+    proxyUrl: config.proxyUrl || '',
+    model: config.model || '',
+    stream: config.stream === true,
+    skipPromptBuild: config.skipPromptBuild === true,
+    max_tokens: config.max_tokens,
+    context_size: config.context_size,
+    temperature: config.temperature,
+    top_p: config.top_p,
+    keyConfigured: Boolean(config.key),
+    proxyPasswordConfigured: Boolean(config.proxyPassword)
+  }
+}
+
+function summarizeBattleAiMessagesForConsole(messages = []) {
+  return (Array.isArray(messages) ? messages : []).map((message, index) => {
+    const content = String(message?.content ?? '')
+    return {
+      index,
+      role: message?.role || 'user',
+      length: content.length,
+      preview: content.slice(0, 500)
+    }
+  })
+}
+
+async function requestBattleAi(messages, presetId = '') {
+  const config = createBattleApiConfig(presetId)
+  const normalizedMessages = normalizeBattleAiMessages(messages)
+  try {
+    return await callAI(config, normalizedMessages, null, null)
+  } catch (error) {
+    if (!isEmptyBattleAiResponseError(error)) throw error
+    const retryMessages = normalizedMessages.map((message, index) => (
+      index === normalizedMessages.length - 1
+        ? {
+            ...message,
+            content: `${message.content}\n\n【强制要求】上一次兼容接口返回 choices=[]。这次必须输出非空文本；若无法推演，请输出 <xd> 包裹的最小合法 JSON。`
+          }
+        : message
+    ))
+    try {
+      return await callAI({ ...config, stream: false, temperature: 0.2 }, retryMessages, null, null)
+    } catch (retryError) {
+      if (isEmptyBattleAiResponseError(retryError)) return ''
+      throw retryError
+    }
+  }
+}
+
+function extractBattleSettlementState(text = '') {
+  const tagPayload = extractBattleTagPayloads(text).at(-1)
+  if (tagPayload) return tagPayload
+  return parseBattleJson(text)
+}
+
+function readSettlementValue(source = {}, keys = []) {
+  for (const key of keys) {
+    if (source?.[key] !== undefined && source?.[key] !== null && source?.[key] !== '') {
+      return source[key]
+    }
+  }
+  return undefined
+}
+
+function toFiniteSettlementNumber(value) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
+function clampBattleResource(value, maxValue) {
+  const max = Math.max(0, Number(maxValue) || 0)
+  const number = Number(value)
+  if (!Number.isFinite(number)) return 0
+  return Math.max(0, Math.min(max, Math.floor(number)))
+}
+
+function normalizeBattleAliasList(values = []) {
+  return Array.from(new Set(
+    values
+      .map(value => normalizeBattleLookupKey(value))
+      .filter(Boolean)
+  ))
+}
+
+function getPlayerBattleAliases() {
+  const player = playerData.value || {}
+  const state = activeBattleState.value || {}
+  return normalizeBattleAliasList([
+    'player',
+    'user',
+    '玩家',
+    '主角',
+    '我',
+    state.playerId,
+    player.id,
+    player.i,
+    player.name,
+    player.n,
+    player.姓名,
+    player.名称,
+    props.characterData?.id,
+    props.characterData?.name,
+    props.characterData?.姓名
+  ])
+}
+
+function getBattleActorAliases(actor = {}) {
+  const aliases = normalizeBattleAliasList([
+    actor.id,
+    actor.i,
+    actor.pid,
+    actor.playerId,
+    actor.characterId,
+    actor.npcId,
+    actor.name,
+    actor.n,
+    actor.actorName,
+    actor.姓名,
+    actor.名称,
+    actor.人物名
+  ])
+  const playerAliases = getPlayerBattleAliases()
+  const isPlayerActor = aliases.some(alias => playerAliases.includes(alias))
+  return isPlayerActor ? normalizeBattleAliasList([...aliases, ...playerAliases]) : aliases
+}
+
+function getSettlementChangeAliases(change = {}) {
+  return normalizeBattleAliasList([
+    readSettlementValue(change, ['tid', 'targetId', 'targetID', 'target', 'to', 'id', 'i', 'actorId', 'aid', 'pid', 'playerId', 'uid', 'userId', '角色ID', '目标ID']),
+    readSettlementValue(change, ['tn', 'targetName', 'target_name', 'targetN', 'name', 'n', 'actorName', 'an', 'playerName', 'userName', '角色名', '目标名', '姓名', '名称'])
+  ])
+}
+
+function getSettlementChangeList(payload = {}) {
+  const raw = readSettlementValue(payload, [
+    'chg',
+    'changes',
+    'change',
+    'effects',
+    'eff',
+    'results',
+    'rs',
+    'settlements',
+    '结算变化',
+    '变化',
+    '效果'
+  ])
+  if (Array.isArray(raw)) return raw.filter(item => item && typeof item === 'object')
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw).map(([id, item]) => (
+      item && typeof item === 'object'
+        ? { tid: id, ...item }
+        : { tid: id, x: String(item || '') }
+    ))
+  }
+  return []
+}
+
+function actorMatchesSettlementChange(actor = {}, change = {}) {
+  const actorAliases = getBattleActorAliases(actor)
+  const changeAliases = getSettlementChangeAliases(change)
+  return actorAliases.some(alias => changeAliases.includes(alias))
+}
+
+function settlementChangeHasAbsoluteValue(change = {}) {
+  return readSettlementValue(change, ['h', 'hp', 'afterHp', 'newHp', '生命', '血量']) !== undefined ||
+    readSettlementValue(change, ['m', 'mp', 'afterMp', 'newMp', '魔力', '法力']) !== undefined ||
+    readSettlementValue(change, ['mhp', 'maxHp', 'hpMax', '生命上限']) !== undefined ||
+    readSettlementValue(change, ['mmp', 'maxMp', 'mpMax', '魔力上限']) !== undefined ||
+    readSettlementValue(change, ['st', 'statuses', 'status', '状态']) !== undefined
+}
+
+function settlementChangeHasHpDelta(change = {}) {
+  return readSettlementValue(change, ['dh', 'dhp', 'hpDelta', 'deltaHp', '生命变化', '血量变化']) !== undefined ||
+    readSettlementValue(change, ['dmg', 'damage', 'hurt', 'loss', '伤害', '扣血']) !== undefined ||
+    readSettlementValue(change, ['heal', 'healing', 'recover', '治疗', '恢复']) !== undefined
+}
+
+function settlementChangeHasMpDelta(change = {}) {
+  return readSettlementValue(change, ['dm', 'dmp', 'mpDelta', 'deltaMp', '魔力变化', '法力变化']) !== undefined
+}
+
+function findPreviousSettlementActor(actor = {}, previousState = activeBattleState.value) {
+  const actors = [
+    ...(Array.isArray(previousState?.allies) ? previousState.allies : []),
+    ...(Array.isArray(previousState?.enemies) ? previousState.enemies : [])
+  ]
+  return actors.find(previous => (
+    actorMatchesSettlementChange(actor, { tid: previous.id, tn: previous.name, id: previous.id, n: previous.name }) ||
+    actorMatchesSettlementChange(previous, { tid: actor.id, tn: actor.name, id: actor.id, n: actor.name })
+  )) || null
+}
+
+function shouldApplySettlementChangeToActor(actor = {}, change = {}, previousActor = null, hasActorLists = false) {
+  if (!hasActorLists) return true
+  if (settlementChangeHasAbsoluteValue(change)) return true
+  const hasHpDelta = settlementChangeHasHpDelta(change)
+  const hasMpDelta = settlementChangeHasMpDelta(change)
+  if (!hasHpDelta && !hasMpDelta) return false
+  if (!previousActor) return true
+  const hpUnchanged = hasHpDelta && Number(actor.hp ?? actor.h ?? 0) === Number(previousActor.hp ?? previousActor.h ?? 0)
+  const mpUnchanged = hasMpDelta && Number(actor.mp ?? actor.m ?? 0) === Number(previousActor.mp ?? previousActor.m ?? 0)
+  return hpUnchanged || mpUnchanged
+}
+
+function applySettlementChangesToActor(actor = {}, changes = []) {
+  const matchingChanges = changes.filter(change => actorMatchesSettlementChange(actor, change))
+  if (!matchingChanges.length) return actor
+
+  const next = { ...actor }
+  for (const change of matchingChanges) {
+    const nextMaxHp = toFiniteSettlementNumber(readSettlementValue(change, ['mhp', 'maxHp', 'hpMax', '生命上限']))
+    if (nextMaxHp !== null) next.maxHp = Math.max(1, Math.floor(nextMaxHp))
+    const nextMaxMp = toFiniteSettlementNumber(readSettlementValue(change, ['mmp', 'maxMp', 'mpMax', '魔力上限']))
+    if (nextMaxMp !== null) next.maxMp = Math.max(0, Math.floor(nextMaxMp))
+
+    const hpAbsolute = toFiniteSettlementNumber(readSettlementValue(change, ['h', 'hp', 'afterHp', 'newHp', '生命', '血量']))
+    const hpDelta = toFiniteSettlementNumber(readSettlementValue(change, ['dh', 'dhp', 'hpDelta', 'deltaHp', '生命变化', '血量变化']))
+    const damage = toFiniteSettlementNumber(readSettlementValue(change, ['dmg', 'damage', 'hurt', 'loss', '伤害', '扣血']))
+    const heal = toFiniteSettlementNumber(readSettlementValue(change, ['heal', 'healing', 'recover', '治疗', '恢复']))
+    if (hpAbsolute !== null) {
+      next.hp = clampBattleResource(hpAbsolute, next.maxHp || actor.maxHp || 0)
+    } else {
+      let hp = Number(next.hp ?? actor.hp ?? next.maxHp ?? 0)
+      if (hpDelta !== null) hp += hpDelta
+      if (damage !== null) hp -= Math.abs(damage)
+      if (heal !== null) hp += Math.abs(heal)
+      next.hp = clampBattleResource(hp, next.maxHp || actor.maxHp || 0)
+    }
+
+    const mpAbsolute = toFiniteSettlementNumber(readSettlementValue(change, ['m', 'mp', 'afterMp', 'newMp', '魔力', '法力']))
+    const mpDelta = toFiniteSettlementNumber(readSettlementValue(change, ['dm', 'dmp', 'mpDelta', 'deltaMp', '魔力变化', '法力变化']))
+    if (mpAbsolute !== null) {
+      next.mp = clampBattleResource(mpAbsolute, next.maxMp || actor.maxMp || 0)
+    } else if (mpDelta !== null) {
+      next.mp = clampBattleResource(Number(next.mp ?? actor.mp ?? 0) + mpDelta, next.maxMp || actor.maxMp || 0)
+    }
+
+    const statuses = readSettlementValue(change, ['st', 'statuses', 'status', '状态'])
+    if (Array.isArray(statuses)) next.statuses = statuses
+  }
+
+  return next
+}
+
+function deriveSettlementChangesFromLogs(logs = [], state = activeBattleState.value) {
+  const actors = [
+    ...(Array.isArray(state?.allies) ? state.allies : []),
+    ...(Array.isArray(state?.enemies) ? state.enemies : [])
+  ]
+  if (!actors.length) return []
+
+  const changes = []
+  for (const log of normalizeBattleLog(logs)) {
+    const text = String(log.text || '')
+    if (!text) continue
+    const damageMatch = text.match(/(?:受到|承受|损失|扣除|减少|造成)\s*(\d+)\s*点?(?:伤害|生命|血量|HP|hp)?/)
+    const healMatch = text.match(/(?:恢复|回复|治疗)\s*(\d+)\s*点?(?:生命|血量|HP|hp)?/)
+    if (!damageMatch && !healMatch) continue
+    const actor = actors.find(item => item?.name && text.includes(item.name))
+    if (!actor) continue
+    changes.push({
+      tid: actor.id,
+      tn: actor.name,
+      dh: damageMatch ? -Math.abs(Number(damageMatch[1]) || 0) : Math.abs(Number(healMatch?.[1]) || 0),
+      x: text
+    })
+  }
+  return changes
+}
+
+function settlementPayloadHasActorLists(payload = {}) {
+  return normalizeBattleList(readBattlePayloadList(payload, ['allies', 'ally', 'a', '我方', '我方人员', '战斗方'])).length > 0 ||
+    normalizeBattleList(readBattlePayloadList(payload, ['enemies', 'enemy', 'e', '敌方', '敌对方', '敌方人员'])).length > 0
+}
+
+function applyBattleSettlementPayload(settlementPayload = {}) {
+  const settlementLog = normalizeBattleLog(settlementPayload.log || settlementPayload.logs || settlementPayload.l || settlementPayload.日志)
+  const previousLog = normalizeBattleLog(activeBattleState.value?.log)
+  const previousState = activeBattleState.value
+  const hasActorLists = settlementPayloadHasActorLists(settlementPayload)
+  const explicitChanges = getSettlementChangeList(settlementPayload)
+  const derivedChanges = explicitChanges.length ? [] : deriveSettlementChangesFromLogs(settlementLog, activeBattleState.value)
+  const allChanges = [...explicitChanges, ...derivedChanges]
+
+  const nextState = normalizeBattleState({
+    ...settlementPayload,
+    log: [...previousLog, ...settlementLog]
+  }, activeBattleState.value)
+
+  if (!allChanges.length) return nextState
+  const applyActorChanges = (actor) => {
+    const previousActor = findPreviousSettlementActor(actor, previousState)
+    const changes = allChanges.filter(change => (
+      actorMatchesSettlementChange(actor, change) &&
+      shouldApplySettlementChangeToActor(actor, change, previousActor, hasActorLists)
+    ))
+    return changes.length ? applySettlementChangesToActor(actor, changes) : actor
+  }
+
+  return {
+    ...nextState,
+    allies: Array.isArray(nextState.allies)
+      ? nextState.allies.map(applyActorChanges)
+      : [],
+    enemies: Array.isArray(nextState.enemies)
+      ? nextState.enemies.map(applyActorChanges)
+      : []
+  }
+}
+
+function normalizeBattlePhaseName(phase = '') {
+  const value = String(phase || '').trim().toLowerCase()
+  if (value.includes('player') || value.includes('我方') || value.includes('玩家')) return 'player'
+  if (value.includes('enemy') || value.includes('敌')) return 'enemy'
+  if (value.includes('settle') || value.includes('结算')) return 'settlement'
+  return value
+}
+
+function applyBattleActionPointRecovery(nextState = {}, action = {}, remainingActionPoints = 0) {
+  if (!nextState || typeof nextState !== 'object') return nextState
+  const phase = normalizeBattlePhaseName(nextState.phase || nextState.ph)
+  if (phase && phase !== 'player') return nextState
+  const maxActionPoints = Math.min(6, Math.max(1, Number(nextState.actionPointMax ?? nextState.apMax ?? activeBattleState.value?.actionPointMax ?? 6) || 6))
+  const base = Math.max(0, Number(remainingActionPoints) || 0)
+  const recovery = action?.noAction ? 2 : 1
+  const expectedActionPoints = Math.min(maxActionPoints, base + recovery)
+  const currentActionPoints = Math.max(0, Number(nextState.actionPoints ?? nextState.ap ?? 0) || 0)
+  return {
+    ...nextState,
+    actionPoints: Math.max(currentActionPoints, expectedActionPoints),
+    actionPointMax: maxActionPoints
+  }
+}
+
+function applyBattlePlayerManaDelta(state = {}, delta = 0) {
+  if (!state || typeof state !== 'object' || !Number.isFinite(Number(delta)) || Number(delta) === 0) return state
+  const allies = Array.isArray(state.allies) ? [...state.allies] : []
+  const playerIndex = getBattlePlayerActorIndex(state)
+  if (playerIndex < 0 || !allies[playerIndex]) return state
+  const updateActor = (actor = {}) => {
+    const maxMp = Math.max(0, Number(actor.maxMp ?? actor.mmp ?? actor.mpMax ?? 0) || 0)
+    const currentMp = Math.max(0, Number(actor.mp ?? actor.m ?? 0) || 0)
+    const mpCap = maxMp || (Number(delta) > 0 ? currentMp + Number(delta) : currentMp)
+    const nextMp = clampBattleResource(currentMp + Number(delta), mpCap)
+    return { ...actor, mp: nextMp, m: nextMp, maxMp, mmp: maxMp }
+  }
+
+  allies[playerIndex] = updateActor(allies[playerIndex])
+  return { ...state, allies }
+}
+
+function getBattlePlayerActorIndex(state = activeBattleState.value) {
+  const allies = Array.isArray(state?.allies) ? state.allies : []
+  if (!allies.length) return -1
+  const player = playerData.value || {}
+  const idAliases = normalizeBattleAliasList([
+    state?.playerId,
+    player.id,
+    player.i,
+    props.characterData?.id
+  ])
+  const nameAliases = normalizeBattleAliasList([
+    player.name,
+    player.n,
+    player.姓名,
+    player.名称,
+    props.characterData?.name,
+    props.characterData?.姓名
+  ])
+  let index = allies.findIndex(actor => {
+    const actorIds = normalizeBattleAliasList([
+      actor?.id,
+      actor?.i,
+      actor?.pid,
+      actor?.playerId,
+      actor?.characterId
+    ])
+    return actorIds.some(alias => idAliases.includes(alias))
+  })
+  if (index >= 0) return index
+  index = allies.findIndex(actor => {
+    const actorNames = normalizeBattleAliasList([
+      actor?.name,
+      actor?.n,
+      actor?.actorName,
+      actor?.姓名,
+      actor?.名称,
+      actor?.人物名
+    ])
+    return actorNames.some(alias => nameAliases.includes(alias))
+  })
+  return index >= 0 ? index : 0
+}
+
+function getBattlePlayerActorFromState(state = activeBattleState.value) {
+  const allies = Array.isArray(state?.allies) ? state.allies : []
+  if (!allies.length) return null
+  const playerIndex = getBattlePlayerActorIndex(state)
+  return playerIndex >= 0 ? allies[playerIndex] : allies[0] || null
+}
+
+function updateBattlePlayerManaWithLimit(state = {}, limitValue = 0, mode = 'min') {
+  if (!state || typeof state !== 'object') return state
+  const targetValue = Number(limitValue)
+  if (!Number.isFinite(targetValue)) return state
+  const allies = Array.isArray(state.allies) ? [...state.allies] : []
+  const playerIndex = getBattlePlayerActorIndex(state)
+  if (playerIndex < 0 || !allies[playerIndex]) return state
+  const updateActor = (actor = {}) => {
+    const maxMp = Math.max(0, Number(actor.maxMp ?? actor.mmp ?? actor.mpMax ?? 0) || 0)
+    const currentMp = Math.max(0, Number(actor.mp ?? actor.m ?? 0) || 0)
+    const cap = maxMp || Math.max(currentMp, targetValue)
+    const limited = mode === 'max' ? Math.min(currentMp, targetValue) : Math.max(currentMp, targetValue)
+    const nextMp = clampBattleResource(limited, cap)
+    return { ...actor, mp: nextMp, m: nextMp, maxMp, mmp: maxMp }
+  }
+
+  allies[playerIndex] = updateActor(allies[playerIndex])
+  return { ...state, allies }
+}
+
+function recoverBattlePlayerMana(nextState = {}, action = {}) {
+  if (!action?.noAction) return nextState
+  const previousActor = getBattlePlayerActorFromState(activeBattleState.value)
+  const previousMp = Math.max(0, Number(previousActor?.mp ?? previousActor?.m ?? 0) || 0)
+  const maxMp = Math.max(0, Number(previousActor?.maxMp ?? previousActor?.mmp ?? previousActor?.mpMax ?? 0) || 0)
+  const minimumMp = maxMp ? Math.min(maxMp, previousMp + 20) : previousMp + 20
+  return updateBattlePlayerManaWithLimit(nextState, minimumMp, 'min')
+}
+
+function capBattlePlayerManaAfterSpend(nextState = {}, action = {}) {
+  if (action?.noAction) return nextState
+  const currentActor = getBattlePlayerActorFromState(activeBattleState.value)
+  if (!currentActor) return nextState
+  const currentMp = Math.max(0, Number(currentActor.mp ?? currentActor.m ?? 0) || 0)
+  return updateBattlePlayerManaWithLimit(nextState, currentMp, 'max')
+}
+
+function getBattleActionActors(playerAction = {}) {
+  const state = activeBattleState.value || {}
+  const playerId = String(state.playerId || playerAction?.actorId || playerData.value?.id || 'player')
+  const normalizeActor = (raw, index, side) => ({
+    id: String(raw?.id ?? raw?.name ?? raw?.名称 ?? `${side}-${index}`),
+    name: String(raw?.name ?? raw?.名称 ?? (side === 'enemy' ? `敌人${index + 1}` : `队友${index + 1}`)),
+    side,
+    hp: raw?.hp ?? raw?.生命 ?? null,
+    maxHp: raw?.maxHp ?? raw?.生命上限 ?? null,
+    mp: raw?.mp ?? raw?.魔力 ?? null,
+    maxMp: raw?.maxMp ?? raw?.魔力上限 ?? null,
+    statuses: raw?.statuses || raw?.状态 || raw?.buffs || []
+  })
+
+  const allies = Array.isArray(state.allies) ? state.allies.map((item, index) => normalizeActor(item, index, 'ally')) : []
+  const enemies = Array.isArray(state.enemies) ? state.enemies.map((item, index) => normalizeActor(item, index, 'enemy')) : []
+  return [...allies, ...enemies].filter(actor => actor.id !== playerId && readBattleActorHp(actor) > 0)
+}
+
+async function runWithConcurrency(items, limit, worker) {
+  const safeItems = Array.isArray(items) ? items : []
+  const results = new Array(safeItems.length)
+  let cursor = 0
+  const workerCount = Math.min(Math.max(1, limit), safeItems.length)
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < safeItems.length) {
+      const index = cursor
+      cursor += 1
+      results[index] = await worker(safeItems[index], index)
+    }
+  }))
+
+  return results
+}
+
+function readBattleActionValue(source = {}, keys = [], fallback = '') {
+  for (const key of keys) {
+    const value = source?.[key]
+    if (value !== undefined && value !== null && value !== '') return value
+  }
+  return fallback
+}
+
+function cleanBattleSpeechText(value = '') {
+  const text = String(value || '').trim()
+  if (!text) return ''
+  return text
+    .split(/\n+/)
+    .map(line => line.trim())
+    .filter(line => line && !/^(动作|行为|行动|act|move|movement|description|x)\s*[:：]/i.test(line))
+    .join('\n')
+    .trim()
+}
+
+function normalizeBattleActionPayload(rawAction = {}, fallbackActor = {}) {
+  const source = rawAction && typeof rawAction === 'object' ? rawAction : {}
+  const speech = cleanBattleSpeechText(readBattleActionValue(source, ['speech', 'say', 'lang', '语言', '台词'], ''))
+  const movement = String(readBattleActionValue(source, ['movement', 'act', 'move', '动作', '行为'], '')).trim()
+  const innerThoughts = String(readBattleActionValue(source, ['innerThoughts', 'thoughts', 'th', '内心想法', '内心话'], '')).trim()
+  const description = String(readBattleActionValue(source, ['description', 'x', 'text', '描述'], '')).trim()
+  const actorName = String(readBattleActionValue(source, ['actorName', 'an', '角色名'], fallbackActor.name || '')).trim()
+  const targetName = String(readBattleActionValue(source, ['targetName', 'tn', '目标名'], '')).trim()
+  const skillName = String(readBattleActionValue(source, ['skillName', 'sk', 'skill', '技能'], '行动')).trim()
+
+  return {
+    ...source,
+    actorId: String(readBattleActionValue(source, ['actorId', 'aid', 'a', '角色ID'], fallbackActor.id || '')).trim(),
+    actorName,
+    targetId: String(readBattleActionValue(source, ['targetId', 'tid', 't', '目标ID'], '')).trim(),
+    targetName,
+    skillName,
+    speech,
+    movement,
+    innerThoughts,
+    description: description || [speech, movement].filter(Boolean).join('；') || `${actorName || fallbackActor.name || '角色'} 使用 ${skillName}`,
+    side: source.side || fallbackActor.side || ''
+  }
+}
+
+async function requestSingleBattleActorAction(actor, playerAction, settings, historyActions = [], options = {}) {
+  if (options.showStatus !== false) {
+    setBattleProcessingStatus({
+      phase: 'action',
+      actorId: actor.id,
+      actorName: actor.name,
+      text: `正在等待「${actor.name}」行动...`
+    })
+  }
+  const actionPromptTemplate = String(settings.actionPrompt || DEFAULT_BATTLE_ACTION_PROMPT).trim() || DEFAULT_BATTLE_ACTION_PROMPT
+  const actionVariableSnapshot = getBattleVariableReferenceSnapshot()
+  const actionPromptPayload = {
+    state: activeBattleState.value || {},
+    战斗状态: activeBattleState.value || {},
+    variables: actionVariableSnapshot,
+    变量快照: actionVariableSnapshot,
+    变量信息: actionVariableSnapshot,
+    playerActions: playerAction?.actions || [playerAction],
+    玩家行动: playerAction?.actions || [playerAction],
+    historyActions,
+    历史行动: historyActions,
+    actorState: actor,
+    行动者: actor,
+    instruction: '请只为 actorState 这个角色决定本轮行动，必须参考 historyActions，避免重复目标和不合理行动。',
+    额外指令: '请只为 actorState 这个角色决定本轮行动，必须参考 historyActions，避免重复目标和不合理行动。'
+  }
+  const response = await requestBattleAi([
+    {
+      role: 'system',
+      content: [
+        '你是战斗行动分配器，只能为 user.actorState 生成一个行动。',
+        '输出必须是 <xd> 包裹的单个合法 JSON 对象，禁止 Markdown、代码块、解释和 <battle> 标签。',
+        '必须包含 a 对象；a.aid/a.an 必须对应 actorState；a.act 和 a.x 不能为空。',
+        '不要在行动阶段结算 HP/MP/状态，不要输出伤害数字；只写角色意图、台词、内心想法和可见动作。',
+        '若不确定技能，返回 sk="普通行动" 并写一个合理的观察/防御/移动动作，不能返回空内容。'
+      ].join('\n')
+    },
+    {
+      role: 'system',
+      content: renderBattlePromptTemplate(actionPromptTemplate, actionPromptPayload)
+    },
+    {
+      role: 'user',
+      content: '请严格根据上方提示词中已经展开的宏变量生成本次行动，只输出 <xd>...</xd>。'
+    }
+  ], settings.actionApiPresetId)
+
+  const text = typeof response === 'string' ? response : (response?.content || '')
+  const payload = parseBattleJson(text) || {}
+  const rawAction = payload.a || payload.action || (Array.isArray(payload.as) ? payload.as[0] : null) || (Array.isArray(payload.actions) ? payload.actions[0] : null)
+  if (!rawAction || typeof rawAction !== 'object') {
+    throw new Error(`AI 未返回「${actor.name}」的有效行动 JSON`)
+  }
+  const action = normalizeBattleActionPayload(rawAction, actor)
+  if (action.speech) {
+    showBattleSpeech(action.actorName || actor.name, action.speech, action.movement || action.description)
+  }
+  syncBattleActionToVariables(action)
+  const logs = normalizeBattleLog(payload.l || payload.log)
+  appendBattleLog(logs.length ? logs : [{
+    tone: actor.side === 'enemy' ? 'enemy' : 'ally',
+    text: action.description || `${actor.name} 执行了行动。`
+  }])
+
+  return {
+    ...action,
+    actorId: action.actorId || actor.id,
+    actorName: action.actorName || actor.name,
+    side: action.side || actor.side
+  }
+}
+
+async function requestOtherBattleActions(playerAction, settings) {
+  const actors = getBattleActionActors(playerAction)
+  if (!actors.length) return []
+
+  const results = []
+  const concurrencyLimit = Math.min(
+    actors.length,
+    Math.max(1, Math.floor(Number(settings?.actionConcurrencyLimit) || 1))
+  )
+
+  for (let index = 0; index < actors.length; index += concurrencyLimit) {
+    const batch = actors.slice(index, index + concurrencyLimit)
+    setBattleProcessingStatus(batch.map(actor => ({
+      phase: 'action',
+      actorId: actor.id,
+      actorName: actor.name,
+      text: `正在等待「${actor.name}」行动...`
+    })))
+    const batchHistory = [...results]
+    const batchResults = await Promise.all(batch.map(async actor => {
+      try {
+        return await requestSingleBattleActorAction(actor, playerAction, settings, batchHistory, { showStatus: false })
+      } catch (error) {
+        notifyBattleApiError(`${actor.name} 行动`, error)
+        appendBattleLog([{
+          tone: actor.side === 'enemy' ? 'enemy' : 'ally',
+          text: `${actor.name} 行动分配失败：${error?.message || '未知错误'}`
+        }])
+        return normalizeBattleActionPayload({
+          aid: actor.id,
+          an: actor.name,
+          act: '暂时观望',
+          x: `${actor.name} 行动分配失败，暂时观望。`
+        }, actor)
+      }
+    }))
+    batchResults.filter(Boolean).forEach(nextAction => results.push(nextAction))
+  }
+  setBattleProcessingStatus(null)
+  return results.filter(Boolean)
+}
+
+async function handleBattleActionSubmit(action) {
+  if (!activeBattleState.value || battleActionBusy.value || battleInitializationBusy.value) return
+  if (getBattleEndReason(activeBattleState.value)) {
+    await maybeSummarizeEndedBattle(activeBattleState.value)
+    return
+  }
+  battleActionBusy.value = true
+  const settings = normalizeBattleSystemSettings(action?.settings || battleSettings.value)
+  battleSettings.value = settings
+  const noActionActor = activeBattleState.value?.allies?.find(actor => String(actor?.id || '') === String(activeBattleState.value?.playerId || 'player')) || activeBattleState.value?.allies?.[0] || {}
+  const playerActions = action?.noAction
+    ? [{
+        actorId: noActionActor.id || activeBattleState.value?.playerId || 'player',
+        actorName: noActionActor.name || playerData.value?.name || playerData.value?.姓名 || '玩家',
+        targetId: '',
+        targetName: '战场',
+        skillName: '无行动',
+        speech: action?.playerNote || '',
+        movement: '等待行动点恢复',
+        cost: 0,
+        description: action?.actionText || '等待行动点恢复',
+        isNoAction: true
+      }]
+    : Array.isArray(action?.actions) && action.actions.length
+    ? action.actions
+    : [action].filter(Boolean)
+  const spentActionPoints = Math.min(
+    Number(activeBattleState.value?.actionPointMax) || 6,
+    Number(action?.cost) || playerActions.reduce((sum, item) => sum + (Number(item?.cost) || 0), 0)
+  )
+  const spentMana = Math.max(
+    0,
+    Number(action?.manaCost) || playerActions.reduce((sum, item) => sum + ((Number(item?.manaCost) || ((Number(item?.cost) || 0) * 10))), 0)
+  )
+  const remainingActionPoints = Math.max(
+    0,
+    Number.isFinite(Number(action?.remainingActionPoints))
+      ? Number(action.remainingActionPoints)
+      : (Number(activeBattleState.value?.actionPoints) || 0) - spentActionPoints
+  )
+  activeBattleState.value = applyBattlePlayerManaDelta({
+    ...activeBattleState.value,
+    actionPoints: remainingActionPoints,
+    phase: 'enemy'
+  }, -spentMana)
+  syncBattleStateToVariables(activeBattleState.value, {
+    source: 'player-action',
+    currentAction: playerActions.map(item => item?.description || item?.movement || item?.skillName).filter(Boolean).join('；') || '执行战斗行动',
+    log: false
+  })
+  appendBattleLog(playerActions.map(item => ({
+    tone: 'player',
+    text: `玩家行动：${item?.actorName || '玩家'} 对 ${item?.targetName || item?.target?.name || '目标'} 使用 ${item?.skillName || item?.skill?.name || '行动'}`
+  })))
+  playerActions.forEach(item => syncBattleActionToVariables({
+    ...item,
+    side: 'ally',
+    speech: action?.playerNote || item?.speech || '',
+    innerThoughts: item?.innerThoughts || ''
+  }))
+  if (action?.playerNote) {
+    appendBattleLog([{ tone: 'info', text: `玩家补充：${action.playerNote}` }])
+  }
+
+  try {
+    setBattleProcessingStatus({
+      phase: 'action',
+      text: '正在推演其他角色行动...'
+    })
+    const otherActions = await requestOtherBattleActions({ ...action, actions: playerActions }, settings)
+    const roundActions = [
+      ...playerActions.map(item => ({
+        actorId: item?.actorId || activeBattleState.value?.playerId || 'player',
+        actorName: item?.actorName || playerData.value?.name || playerData.value?.姓名 || '玩家',
+        targetId: item?.targetId || item?.target?.id || '',
+        targetName: item?.targetName || item?.target?.name || item?.target?.名称 || '',
+        skillName: item?.skillName || item?.skill?.name || '行动',
+        speech: action?.playerNote || '',
+        movement: `${item?.actorName || '玩家'} 对 ${item?.targetName || item?.target?.name || item?.target?.名称 || '目标'} 使用 ${item?.skillName || item?.skill?.name || '行动'}`,
+        cost: item?.cost || 1,
+        description: item?.description || item?.text || `${item?.skillName || item?.skill?.name || '行动'}`
+      })),
+      ...otherActions
+    ]
+
+    setBattleProcessingStatus({
+      phase: 'settlement',
+      text: '正在结算本轮行动...'
+    })
+    const settlementPromptTemplate = String(settings.settlementPrompt || DEFAULT_BATTLE_SETTLEMENT_PROMPT).trim() || DEFAULT_BATTLE_SETTLEMENT_PROMPT
+    const settlementBattleSnapshot = buildBattleSnapshotForPrompt()
+    const settlementVariableSnapshot = getBattleVariableReferenceSnapshot()
+    const settlementPromptPayload = {
+      state: activeBattleState.value || {},
+      战斗状态: activeBattleState.value || {},
+      battleSnapshot: settlementBattleSnapshot,
+      战斗状态文本: settlementBattleSnapshot,
+      variables: settlementVariableSnapshot,
+      变量快照: settlementVariableSnapshot,
+      变量信息: settlementVariableSnapshot,
+      playerNote: action?.playerNote || '',
+      玩家补充行动: action?.playerNote || '',
+      roundActions,
+      本轮全部行动: roundActions,
+      instruction: '请根据当前战斗状态、变量快照和本轮全部行动结算完整战斗状态，所有变化必须写入 chg。',
+      额外指令: '请根据当前战斗状态、变量快照和本轮全部行动结算完整战斗状态，所有变化必须写入 chg。'
+    }
+    const settlementRequestMessages = [
+      {
+        role: 'system',
+        content: [
+          '你是战斗结算器，只能根据 state 和 roundActions 结算本轮后的完整状态。',
+          '输出必须是 <xd> 包裹的单个合法 JSON 对象，禁止 Markdown、代码块、解释和 <battle> 标签。',
+          '必须返回顶层字段 bid,r,ph,pid,ap,apMax,a,e,s,chg,l。',
+          'a/e 必须是完整结算后人物数组；每个人必须包含 id,n,h,mhp,m,mmp,st；不能只返回发生变化的人。',
+          '所有 HP/MP/状态变化必须同时体现在 a/e、chg 和 l 中，并三者一致。',
+          '不要编造 roundActions 中没有发生的行动；l 只写本轮结算结果。'
+        ].join('\n')
+      },
+      {
+        role: 'system',
+        content: renderBattlePromptTemplate(settlementPromptTemplate, settlementPromptPayload)
+      },
+      {
+        role: 'user',
+        content: '请严格根据上方提示词中已经展开的宏变量结算本轮行动，只输出 <xd>...</xd>。'
+      }
+    ]
+
+    const settlementDebugConfig = createBattleApiConfig(settings.settlementApiPresetId)
+    console.info('[BattleSystem] 战斗结算 API 调用开始', {
+      apiPresetId: settings.settlementApiPresetId || '',
+      config: sanitizeBattleApiConfigForConsole(settlementDebugConfig),
+      promptLengths: {
+        state: settlementBattleSnapshot.length,
+        variables: stringifyBattlePromptMacro(settlementVariableSnapshot).length,
+        roundActions: stringifyBattlePromptMacro(roundActions).length,
+        renderedPrompt: String(settlementRequestMessages[1]?.content || '').length
+      },
+      messagesSummary: summarizeBattleAiMessagesForConsole(settlementRequestMessages),
+      messages: settlementRequestMessages
+    })
+
+    let settlementResponse
+    try {
+      settlementResponse = await requestBattleAi(settlementRequestMessages, settings.settlementApiPresetId)
+      console.info('[BattleSystem] 战斗结算 API 调用完成', {
+        responseType: typeof settlementResponse,
+        responseLength: typeof settlementResponse === 'string'
+          ? settlementResponse.length
+          : String(settlementResponse?.content || '').length,
+        response: settlementResponse
+      })
+    } catch (error) {
+      console.error('[BattleSystem] 战斗结算 API 调用失败', {
+        error,
+        name: error?.name,
+        message: error?.message,
+        stack: error?.stack,
+        apiPresetId: settings.settlementApiPresetId || '',
+        config: sanitizeBattleApiConfigForConsole(settlementDebugConfig),
+        promptLengths: {
+          state: settlementBattleSnapshot.length,
+          variables: stringifyBattlePromptMacro(settlementVariableSnapshot).length,
+          roundActions: stringifyBattlePromptMacro(roundActions).length,
+          renderedPrompt: String(settlementRequestMessages[1]?.content || '').length
+        },
+        messagesSummary: summarizeBattleAiMessagesForConsole(settlementRequestMessages),
+        messages: settlementRequestMessages
+      })
+      throw error
+    }
+    const settlementText = typeof settlementResponse === 'string' ? settlementResponse : (settlementResponse?.content || '')
+    const settlementPayload = extractBattleSettlementState(settlementText)
+
+    if (settlementPayload) {
+      activeBattleState.value = applyBattleActionPointRecovery(
+        capBattlePlayerManaAfterSpend(recoverBattlePlayerMana(applyBattleSettlementPayload(settlementPayload), action), action),
+        action,
+        remainingActionPoints
+      )
+      syncBattleStateToVariables(activeBattleState.value, {
+        source: 'settlement',
+        currentAction: '完成本轮战斗结算',
+        log: false
+      })
+      const battleEnded = await maybeSummarizeEndedBattle(activeBattleState.value)
+      if (battleEnded) return
+    } else {
+      notifyRuntimeLog('战斗结算返回内容无法解析，已保留当前状态并回到玩家阶段。', 'warning', 4000, { source: 'battle_system' })
+      appendBattleLog([{ tone: 'info', text: stripBattleTags(settlementText) || '战斗结算完成，但 AI 未返回结构化状态。' }])
+      activeBattleState.value = applyBattleActionPointRecovery(
+        capBattlePlayerManaAfterSpend(recoverBattlePlayerMana({ ...activeBattleState.value, phase: 'player' }, action), action),
+        action,
+        remainingActionPoints
+      )
+      syncBattleStateToVariables(activeBattleState.value, {
+        source: 'settlement',
+        currentAction: '完成本轮战斗结算',
+        log: false
+      })
+    }
+
+    await saveGameState({ immediate: true })
+  } catch (error) {
+    notifyBattleApiError('处理', error)
+    appendBattleLog([{ tone: 'damage', text: `战斗处理失败：${error?.message || '未知错误'}` }])
+  } finally {
+    setBattleProcessingStatus(null)
+    battleActionBusy.value = false
+  }
+}
+
+async function handleBattleAutoAction() {
+  if (!activeBattleState.value || battleActionBusy.value || battleInitializationBusy.value) return
+  const firstSkill = Array.isArray(activeBattleState.value.skills) && activeBattleState.value.skills[0]
+    ? activeBattleState.value.skills[0]
+    : { id: 'attack', name: '普通攻击', cost: 1 }
+  const aliveEnemy = Array.isArray(activeBattleState.value.enemies)
+    ? activeBattleState.value.enemies.find(enemy => readBattleActorHp(enemy) > 0)
+    : null
+  if (!aliveEnemy) {
+    await maybeSummarizeEndedBattle(activeBattleState.value)
+    return
+  }
+  const firstTarget = aliveEnemy
+    ? aliveEnemy
+    : { id: 'enemy', name: '敌人' }
+  handleBattleActionSubmit({
+    skill: firstSkill,
+    target: firstTarget,
+    actionText: `${firstSkill.name || '普通攻击'} -> ${firstTarget.name || firstTarget.名称 || '敌人'}`,
+    cost: firstSkill.cost || 1
+  })
+}
+
+async function handleBattleRetreat() {
+  if (!activeBattleState.value || battleActionBusy.value || battleInitializationBusy.value) return
+  const retreatLog = { tone: 'info', text: '玩家小队主动撤退，战斗结束。' }
+  const retreatState = {
+    ...activeBattleState.value,
+    phase: 'ended',
+    log: [...normalizeBattleLog(activeBattleState.value.log), retreatLog]
+  }
+  activeBattleState.value = retreatState
+  await summarizeEndedBattle('retreat', retreatState)
+}
+
 const CHARACTER_CATEGORY_OPTIONS = [
   { value: '在场', label: '在场人物' },
   { value: '离场', label: '离场人物' },
@@ -1995,6 +4467,56 @@ watch(
     })
   },
   { deep: true, immediate: true }
+)
+
+const battleActorImageHydrationKey = computed(() => {
+  const actorKey = (actors = []) => (Array.isArray(actors) ? actors : [])
+    .map(actor => [
+      actor?.id,
+      actor?.name,
+      actor?.姓名,
+      actor?.portraitId,
+      actor?.头像ID,
+      actor?.portraitUrl,
+      actor?.standeeUrl
+    ].map(value => String(value ?? '').trim()).join(':'))
+    .join('|')
+
+  const characterKey = characterList.value
+    .map(char => [
+      char?.id,
+      char?.姓名,
+      char?.name,
+      char?.portraitId,
+      char?.头像ID,
+      char?.portraitUrl,
+      char?.standeeUrl,
+      char?.形象,
+      char?.立绘
+    ].map(value => String(value ?? '').trim()).join(':'))
+    .join('|')
+
+  const galleryKey = Array.isArray(store.storyImageTasks)
+    ? store.storyImageTasks.map(task => `${task?.id || task?.taskId || ''}:${task?.updatedAt || task?.timestamp || task?.status || ''}`).join('|')
+    : ''
+
+  return [
+    activeBattleState.value?.battleId || '',
+    actorKey(activeBattleState.value?.allies),
+    actorKey(activeBattleState.value?.enemies),
+    characterKey,
+    galleryKey
+  ].join('||')
+})
+
+watch(
+  battleActorImageHydrationKey,
+  () => {
+    hydrateBattleActorImages().catch((error) => {
+      console.warn('[AdventureBook] 水合战斗人物形象失败:', error)
+    })
+  },
+  { immediate: true }
 )
 
 const filteredCharacterList = computed(() => {
@@ -4562,12 +7084,42 @@ const STORY_INLINE_SKILL_ICON_FALLBACK_FILES = [
   'fa1.png', 'fa10.png', 'fa11.png', 'fa12.png', 'fa100.png',
   'fa101.png', 'fa102.png', 'fa103.png', 'fa104.png', 'fa105.png',
   'fa106.png', 'fa107.png', 'fa108.png', 'fa109.png', 'fa110.png',
-  'fa111.png', 'fa112.png', 'fa113.png', 'fa114.png', 'fa115.png'
+  'fa111.png', 'fa112.png', 'fa113.png', 'fa114.png', 'fa115.png',
+  'fa116.png', 'fa120.png', 'fa1000.png', 'fa1001.png', 'fa1002.png',
+  'fa1003.png', 'fa1004.png', 'fa1005.png', 'fa1006.png', 'fa1007.png',
+  'fa1008.png', 'fa1009.png', 'fa1010.png', 'fa1011.png', 'fa1012.png',
+  'fa1013.png', 'fa1014.png', 'fa1015.png', 'fa1016.png', 'fa1017.png',
+  'fa1018.png', 'fa1019.png', 'fa1020.png', 'fa1021.png', 'fa1022.png',
+  'fa1023.png', 'fa1024.png', 'fa1025.png', 'fa1026.png', 'fa1027.png',
+  'fa1028.png', 'fa1029.png', 'fa1030.png', 'fa1031.png', 'fa1032.png',
+  'fa1033.png', 'fa1034.png', 'fa1035.png', 'fa1036.png', 'fa1037.png',
+  'fa1038.png', 'fa1039.png', 'fa1040.png', 'fa1041.png', 'fa1042.png',
+  'fa1043.png', 'fa1044.png', 'fa1045.png', 'fa1046.png', 'fa1047.png',
+  'fa1048.png', 'fa1049.png', 'fa1050.png', 'fa1051.png', 'fa1052.png',
+  'fa1053.png', 'fa1054.png', 'fa1055.png', 'fa1056.png', 'fa1057.png',
+  'fa1058.png', 'fa1059.png', 'fa1060.png', 'fa1061.png', 'fa1062.png',
+  'fa1063.png', 'fa1064.png', 'fa1065.png', 'fa1066.png', 'fa1067.png',
+  'fa1068.png', 'fa1069.png', 'fa1070.png', 'fa1071.png', 'fa1072.png',
+  'fa1073.png', 'fa1074.png', 'fa1075.png', 'fa1076.png', 'fa1077.png',
+  'fa1078.png', 'fa1079.png', 'fa1080.png'
 ]
 
 const storyInlineSkillIconUrls = STORY_INLINE_SKILL_ICON_FALLBACK_FILES
   .map(fileName => joinStoryInlineBasePath(import.meta.env.BASE_URL, `skilltianfu/16x16/${fileName}`))
   .filter(Boolean)
+
+function getSeededStoryInlineSkillIcon(seedName = '') {
+  if (!storyInlineSkillIconUrls.length) return ''
+  if (!seedName) return storyInlineSkillIconUrls[0]
+
+  let hash = 0
+  const seed = String(seedName)
+  for (let i = 0; i < seed.length; i++) {
+    hash = seed.charCodeAt(i) + ((hash << 5) - hash)
+  }
+
+  return storyInlineSkillIconUrls[Math.abs(hash) % storyInlineSkillIconUrls.length]
+}
 
 const STORY_INLINE_TALENT_ICON_MAP = {
   combat: 'fas fa-sword',
@@ -4836,23 +7388,9 @@ function resolveStoryInlineItemFallbackIcon(entry, slotKey = '') {
 }
 
 function resolveStoryInlineSkillFallbackIcon(entry) {
-  const searchText = [
-    entry?.技能名称,
-    entry?.name,
-    entry?.名称,
-    entry?.技能描述,
-    entry?.description,
-    entry?.技能效果,
-    entry?.effect,
-    entry?.技能类型,
-    entry?.type
-  ].filter(Boolean).join(' ')
-
-  const matchedIcon = matchesStoryInlineKeywordRule(searchText, STORY_INLINE_SKILL_ICON_RULES)
-  if (matchedIcon) return matchedIcon
-
-  const skillType = normalizeStoryInlineDisplayName(entry?.技能类型 || entry?.type)
-  return STORY_INLINE_SKILL_TYPE_ICON_MAP[skillType] || 'fas fa-wand-magic-sparkles'
+  const skillName = getStoryInlineName(entry, ['技能名称', 'name', '名称']) ||
+    normalizeStoryInlineDisplayName(entry?.技能类型 || entry?.type)
+  return getPlayerDetailSkillIcon(skillName)
 }
 
 function resolveStoryInlineTalentFallbackIcon(entry) {
@@ -4891,7 +7429,8 @@ function buildStoryInlineEntityEntry(rawEntry, {
   source,
   nameKeys,
   fallbackIcon = '',
-  colorResolver = null
+  colorResolver = null,
+  preferFallbackIcon = false
 } = {}) {
   const name = getStoryInlineName(rawEntry, nameKeys)
   if (!name) return null
@@ -4900,7 +7439,7 @@ function buildStoryInlineEntityEntry(rawEntry, {
     ? (rawEntry.图标 ?? rawEntry.icon)
     : ''
 
-  const descriptor = resolveStoryInlineIconDescriptor(explicitIcon, fallbackIcon)
+  const descriptor = resolveStoryInlineIconDescriptor(preferFallbackIcon ? '' : explicitIcon, fallbackIcon)
   if (!descriptor) return null
 
   const color = typeof colorResolver === 'function' ? colorResolver(rawEntry) : ''
@@ -4969,6 +7508,7 @@ function collectStoryInlineOwnerEntries(owner, source, registry) {
       source,
       nameKeys: ['技能名称', 'name', '名称'],
       fallbackIcon: resolveStoryInlineSkillFallbackIcon(skill),
+      preferFallbackIcon: true,
       colorResolver: (entry) => resolveStoryInlineEntryColor('skill', entry)
     }))
   })
@@ -7104,7 +9644,7 @@ function getRenderedPlainText(msg) {
   const renderableMeta = getMessageRenderableMeta(msg)
   const entry = getMessageRenderCacheEntry(msg)
   if (!entry) {
-    let html = renderPlainText(msg?.content, msg?.role, renderableMeta.preparedContent)
+    let html = renderPlainText(msg?.content, msg?.role, renderableMeta.preparedContent, null, msg)
     if (msg.id && inlineImageEnabled.value) {
       html = processInlineImageTags(html, msg)
     }
@@ -7140,7 +9680,7 @@ function getRenderedPlainText(msg) {
     return entry.html
   }
 
-  let html = renderPlainText(msg.content, role, renderableMeta.preparedContent, renderableMeta.hasRenderableHtml)
+  let html = renderPlainText(msg.content, role, renderableMeta.preparedContent, renderableMeta.hasRenderableHtml, msg)
   // 正文生图标签处理
   if (msg.id && inlineImageEnabled.value) {
     html = processInlineImageTags(html, msg)
@@ -7231,9 +9771,15 @@ function convertNewlinesAndInlineEntitiesInHtmlTextNodes(html) {
 }
 
 // 方法
-function renderPlainText(content, role, preparedContent = null, hasRenderableHtml = null) {
+function renderPlainText(content, role, preparedContent = null, hasRenderableHtml = null, message = null) {
   if (content == null) return ''
   const str = preparedContent ?? preprocessRenderableDisplayContent(content, role)
+
+  if (role === 'assistant' && hasBattleTags(str)) {
+    const rendered = renderBattleTaggedPlainText(str, message)
+    const colorizedHtml = applyAdventureTextColorization(rendered)
+    return adventureInlineIconRenderEnabled.value ? applyStoryInlineEntityIconsToHtml(colorizedHtml) : colorizedHtml
+  }
 
   if (!adventureHtmlRenderEnabled.value) {
     const plainHtml = applyAdventureTextColorization(parseBasicMarkdown(renderEscapedMultilineText(str)))
@@ -7455,6 +10001,24 @@ function resolveOptionElement(target, markdownRoot) {
 function handleStoryOptionClick(event) {
   const target = event.target
   if (!(target instanceof HTMLElement)) return
+
+  const battleStartBtn = target.closest('[data-battle-start]')
+  if (battleStartBtn) {
+    event.preventDefault()
+    event.stopPropagation()
+    const key = battleStartBtn.getAttribute('data-battle-start') || ''
+    const entry = inlineBattlePayloadRegistry.get(key)
+    const payload = entry?.payload || entry
+    if (payload) {
+      soundManager.playClick()
+      openBattleInitModal(payload, {
+        registryKey: key,
+        source: entry?.source || '',
+        messageId: entry?.messageId ?? null
+      })
+    }
+    return
+  }
 
   // === 正文生图放大按钮点击检测 ===
   const zoomBtn = target.closest('[data-inline-image-zoom]')
@@ -10361,7 +12925,7 @@ async function executeMainTask(context, history, aiMsgIndex) {
     variableSystem.processVariablePatch(responseContent)
     emit('update-response', 'main', responseContent)
 
-    const finalizedText = normalizeMarkdownFenceContent(responseContent) || responseContent
+    const finalizedText = finalizeBattleTaggedText(responseContent).text
     if (storyHistory.value[aiMsgIndex]) {
       const shouldFollow = !store.currentApiConfig.stream || isNearBottom()
       storyHistory.value[aiMsgIndex].content = finalizedText
@@ -13256,7 +15820,11 @@ function cancelEdit() {
 function saveEdit() {
   const { index, content } = editingMessage.value
   if (index > -1 && content.trim()) {
-    storyHistory.value[index].content = content
+    const message = storyHistory.value[index]
+    const finalized = message?.role === 'assistant'
+      ? finalizeBattleTaggedText(content)
+      : { text: content }
+    storyHistory.value[index].content = finalized.text
     notifyStoryHistoryChangeSync()
     editingMessage.value = { index: -1, content: '' }
     saveGameState()
@@ -13822,6 +16390,19 @@ function restoreAdventureBookRuntime(savedRuntime) {
   if (savedRuntime?.weather) weather.value = normalizeWeatherDisplay(savedRuntime.weather)
   if (savedRuntime?.locationData) locationData.value = savedRuntime.locationData
   if (savedRuntime?.availableActions) availableActions.value = savedRuntime.availableActions
+  activeBattleState.value = savedRuntime?.battleState
+    ? normalizeBattleState(savedRuntime.battleState, null)
+    : null
+  activeBattleSourcePayload.value = savedRuntime?.battleSourcePayload
+    ? cloneBattleSerializable(savedRuntime.battleSourcePayload, null)
+    : (activeBattleState.value ? cloneBattleSerializable(activeBattleState.value, null) : null)
+  activeBattleSourceMeta.value = savedRuntime?.battleSourceMeta
+    ? cloneBattleSerializable(savedRuntime.battleSourceMeta, null)
+    : null
+  battlePreInitializationVariableSnapshot.value = savedRuntime?.battlePreInitializationVariableSnapshot
+    ? cloneBattleSerializable(savedRuntime.battlePreInitializationVariableSnapshot, null)
+    : null
+  battleSettings.value = normalizeBattleSystemSettings(savedRuntime?.battleSettings)
 
   notification.replaceSystemLogs(savedRuntime?.systemLogs || [])
 
@@ -14144,7 +16725,20 @@ function syncRuntimeStoryHistoryForImmediateMemoryTasks(nextHistory = storyHisto
   // 避免在每次发送或重发消息时因深度依赖收集导致数秒的死机级卡顿。
   const nextRuntimeState = {
     ...currentRuntimeState,
-    storyHistory: markRaw([...safeHistory])
+    storyHistory: markRaw([...safeHistory]),
+    battleState: activeBattleState.value
+      ? JSON.parse(JSON.stringify(activeBattleState.value))
+      : null,
+    battleSourcePayload: activeBattleSourcePayload.value
+      ? JSON.parse(JSON.stringify(activeBattleSourcePayload.value))
+      : null,
+    battleSourceMeta: activeBattleSourceMeta.value
+      ? JSON.parse(JSON.stringify(activeBattleSourceMeta.value))
+      : null,
+    battlePreInitializationVariableSnapshot: battlePreInitializationVariableSnapshot.value
+      ? JSON.parse(JSON.stringify(battlePreInitializationVariableSnapshot.value))
+      : null,
+    battleSettings: normalizeBattleSystemSettings(battleSettings.value)
   }
 
   if (runtimeStateEntry) {
@@ -14264,6 +16858,11 @@ async function persistGameState() {
     weather: weatherDisplay.value,
     locationData: locationData.value,
     availableActions: availableActions.value,
+    battleState: activeBattleState.value ? JSON.parse(JSON.stringify(activeBattleState.value)) : null,
+    battleSourcePayload: activeBattleSourcePayload.value ? JSON.parse(JSON.stringify(activeBattleSourcePayload.value)) : null,
+    battleSourceMeta: activeBattleSourceMeta.value ? JSON.parse(JSON.stringify(activeBattleSourceMeta.value)) : null,
+    battlePreInitializationVariableSnapshot: battlePreInitializationVariableSnapshot.value ? JSON.parse(JSON.stringify(battlePreInitializationVariableSnapshot.value)) : null,
+    battleSettings: normalizeBattleSystemSettings(battleSettings.value),
     systemLogs: notification.getSystemLogsSnapshot()
   }
 
@@ -14318,6 +16917,7 @@ onUnmounted(() => {
   releaseAllInlineImageStateUrls()
   clearWorldEventAnnouncementTimers()
   clearStoryProgressAnnouncementTimers()
+  clearBattleSpeechBubbles()
   if (_scrollEndTimer) {
     clearTimeout(_scrollEndTimer)
     _scrollEndTimer = null
@@ -14570,7 +17170,7 @@ onUnmounted(() => {
 }
 
 .dark-theme .portrait-image {
-  filter: drop-shadow(0 5px 5px rgba(0,0,0,0.5)) brightness(2) contrast(1.1) grayscale(1) invert(1);
+  filter: drop-shadow(0 5px 5px rgba(0,0,0,0.5)) sepia(0.2) contrast(1.1);
 }
 
 .portrait-placeholder {
@@ -17195,6 +19795,221 @@ onUnmounted(() => {
   line-height: 1.8;
 }
 
+.plain-text-body :deep(.battle-start-inline) {
+  display: inline-grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0;
+  padding: 12px 18px;
+  min-width: min(360px, 100%);
+  border: 1px solid rgba(173, 128, 58, 0.68);
+  background: linear-gradient(135deg, rgba(58, 42, 28, 0.92), rgba(18, 16, 17, 0.9));
+  color: #f4d68a;
+  font-family: 'Noto Serif SC', serif;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(50, 32, 14, 0.18), inset 0 0 18px rgba(229, 190, 108, 0.08);
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.plain-text-body :deep(.battle-start-inline:hover) {
+  transform: translateY(-1px);
+  border-color: rgba(244, 214, 138, 0.95);
+  box-shadow: 0 14px 30px rgba(50, 32, 14, 0.26), 0 0 18px rgba(229, 190, 108, 0.24);
+}
+
+.plain-text-body :deep(.battle-start-inline-icon) {
+  color: #f6d47a;
+  text-shadow: 0 0 10px rgba(246, 212, 122, 0.65);
+}
+
+.plain-text-body :deep(.battle-start-inline-main) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+
+.plain-text-body :deep(.battle-start-inline-main strong) {
+  font-size: 18px;
+  letter-spacing: 1px;
+}
+
+.plain-text-body :deep(.battle-start-inline-main small) {
+  color: rgba(244, 214, 138, 0.72);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.plain-text-body :deep(.battle-start-disabled) {
+  display: inline-block;
+  margin: 12px 0;
+  padding: 8px 12px;
+  border: 1px dashed rgba(140, 115, 86, 0.45);
+  color: rgba(94, 80, 68, 0.78);
+  font-size: 13px;
+}
+
+.battle-init-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 13, 13, 0.58);
+  backdrop-filter: blur(4px);
+}
+
+.battle-init-sheet {
+  position: relative;
+  width: min(560px, 92vw);
+  padding: 28px 32px 24px;
+  border: 1px solid rgba(205, 166, 91, 0.76);
+  background: linear-gradient(145deg, rgba(24, 20, 18, 0.96), rgba(8, 8, 10, 0.96));
+  color: #ead6a8;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 0 28px rgba(205, 166, 91, 0.08);
+}
+
+.battle-init-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: rgba(234, 214, 168, 0.72);
+  cursor: pointer;
+}
+
+.battle-init-heading {
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.battle-init-heading span {
+  display: block;
+  color: rgba(234, 214, 168, 0.66);
+  font-size: 12px;
+  letter-spacing: 3px;
+}
+
+.battle-init-heading h3 {
+  margin: 4px 0 0;
+  color: #f2d37c;
+  font-size: 30px;
+  letter-spacing: 2px;
+}
+
+.battle-init-copy {
+  margin: 0 0 18px;
+  color: rgba(234, 214, 168, 0.78);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.battle-init-field {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: #f2d37c;
+  font-weight: 700;
+}
+
+.battle-init-field select {
+  width: 100%;
+  height: 42px;
+  border: 1px solid rgba(205, 166, 91, 0.72);
+  background: rgba(5, 5, 6, 0.86);
+  color: #ead6a8;
+  padding: 0 12px;
+  outline: none;
+}
+
+.battle-init-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 32px;
+  color: rgba(242, 211, 124, 0.9);
+}
+
+.battle-init-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.battle-init-actions button {
+  min-width: 120px;
+  height: 38px;
+  border: 1px solid rgba(205, 166, 91, 0.62);
+  background: rgba(11, 10, 9, 0.82);
+  color: #ead6a8;
+  cursor: pointer;
+}
+
+.battle-init-actions button.primary {
+  background: linear-gradient(135deg, rgba(205, 166, 91, 0.34), rgba(87, 58, 28, 0.48));
+  color: #f8df96;
+}
+
+.battle-fullscreen-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10040;
+  background: #050507;
+}
+
+.battle-fullscreen-layer :deep(.battle-system) {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+.battle-layer-minimize {
+  position: absolute;
+  top: 14px;
+  right: 58px;
+  z-index: 10042;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(211, 174, 99, 0.62);
+  background: rgba(8, 8, 10, 0.72);
+  color: #f4d68a;
+  cursor: pointer;
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.34), inset 0 0 12px rgba(211, 174, 99, 0.08);
+}
+
+.battle-layer-minimize:hover {
+  border-color: rgba(244, 214, 138, 0.96);
+  color: #fff0b8;
+}
+
+.battle-minimized-return {
+  position: absolute;
+  right: 24px;
+  bottom: 82px;
+  z-index: 10030;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid rgba(211, 174, 99, 0.68);
+  background: linear-gradient(135deg, rgba(42, 30, 18, 0.96), rgba(10, 9, 9, 0.92));
+  color: #f4d68a;
+  font-family: 'Noto Serif SC', serif;
+  cursor: pointer;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
+}
+
 /* 初始 HTML 内容样式（人生序章等） */
 .html-content-body {
   word-break: break-word;
@@ -17379,7 +20194,7 @@ onUnmounted(() => {
     filter: none;
   }
   .dark-theme .portrait-image {
-    filter: brightness(2) contrast(1.1) grayscale(1) invert(1);
+    filter: none;
   }
 }
 

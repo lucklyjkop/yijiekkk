@@ -512,6 +512,14 @@ const VARIABLE_STRUCTURE_DEFINITIONS = [
     description: 'NPC 数值等级'
   },
   {
+    id: 'npc_exp',
+    section: 'npc_core',
+    sectionLabel: 'NPC 主结构',
+    displayName: '经验',
+    canonicalPath: '/npcs/[NPC_ID]/经验',
+    description: 'NPC 当前经验值'
+  },
+  {
     id: 'npc_rank',
     section: 'npc_core',
     sectionLabel: 'NPC 主结构',

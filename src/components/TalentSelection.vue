@@ -747,6 +747,7 @@ import { ref, computed, nextTick, onMounted } from 'vue'
 import { soundManager } from '../utils/sound'
 import { useAppStore } from '../stores/appStore'
 import { useApi } from '../composables/useApi'
+import { createJsonExportBlob, exportFile } from '../utils/export-file'
 import startBg from '../assets/start_bg.jpg'
 
 const store = useAppStore()
@@ -1376,7 +1377,7 @@ async function deletePack(packId) {
 }
 
 // 导出天赋包
-function exportPack(pack) {
+async function exportPack(pack) {
   if (pack.isDefault) {
     soundManager.playError()
     showMessagePopup('默认天赋包不可导出', 'error')
@@ -1394,15 +1395,7 @@ function exportPack(pack) {
     }
     
     // 创建Blob并下载
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `天赋包_${pack.name}_${new Date().toISOString().slice(0, 10)}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await exportFile(createJsonExportBlob(exportData), `天赋包_${pack.name}_${new Date().toISOString().slice(0, 10)}.json`, { title: `Export talent pack: ${pack.name || 'talent pack'}` })
     
     soundManager.playSuccess()
     showMessagePopup(`天赋包"${pack.name}"导出成功！`, 'success')

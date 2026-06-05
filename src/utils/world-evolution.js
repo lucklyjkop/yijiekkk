@@ -12,10 +12,12 @@ import {
   applyWorldEventPatchOperation
 } from './world-events'
 import { filterTriggeredPresetEntries, normalizePresetEntryTriggerFields } from './preset-trigger'
+import { createRoleCognitionFirewallPresetEntry } from './role-cognition-firewall'
 
 export const DEFAULT_WORLD_EVOLUTION_INTERVAL = 5
 export const DEFAULT_WORLD_EVOLUTION_MAX_EVENTS = 60
 export const DEFAULT_WORLD_EVOLUTION_MAX_ACTIVITY_LOGS = 80
+export const DEFAULT_WORLD_EVOLUTION_PRESET_VERSION = '2026-06-04.1'
 
 const DEFAULT_WORLD_EVENT_ICON = '⚡'
 const WORLD_EVENT_ICON_WHITELIST = new Set([
@@ -251,6 +253,11 @@ function createDefaultPresetEntries() {
       enabled: true,
       _collapsed: true
     },
+    createRoleCognitionFirewallPresetEntry({
+      id: 'evo_role_cognition_firewall',
+      role: 'system',
+      _collapsed: true
+    }),
     {
       id: 'evo_batch_rule',
       name: '批次规则',
@@ -545,6 +552,10 @@ export const DEFAULT_WORLD_EVOLUTION_PRESETS = [
   {
     id: 'default_evolution_preset',
     name: '默认世界演化提示词',
+    builtin: true,
+    builtinLabel: '内置',
+    builtinKind: 'world_evolution',
+    builtinVersion: DEFAULT_WORLD_EVOLUTION_PRESET_VERSION,
     worldBooks: createDefaultPresetEntries()
   }
 ]
@@ -589,8 +600,48 @@ function normalizePreset(preset, index) {
   return {
     id: preset?.id || generateWorldEvolutionId(`preset_${index}`),
     name: normalizeText(preset?.name, `世界演化预设${index + 1}`),
+    builtin: preset?.builtin === true,
+    builtinLabel: preset?.builtinLabel,
+    builtinKind: preset?.builtinKind,
+    builtinVersion: preset?.builtinVersion,
     worldBooks: sourceBooks.map((entry, entryIndex) => normalizePresetEntry(entry, entryIndex))
   }
+}
+
+function cloneDefaultWorldEvolutionPreset() {
+  return cloneData(DEFAULT_WORLD_EVOLUTION_PRESETS[0])
+}
+
+function ensureBuiltinWorldEvolutionPreset(presets = []) {
+  const latestDefault = cloneDefaultWorldEvolutionPreset()
+  const sourcePresets = Array.isArray(presets) ? presets : []
+  let found = false
+  const result = []
+
+  sourcePresets.forEach((preset) => {
+    if (preset?.id !== latestDefault.id) {
+      result.push(preset)
+      return
+    }
+
+    if (found) return
+    found = true
+    if (
+      preset?.builtin !== true ||
+      String(preset?.builtinVersion || '') !== DEFAULT_WORLD_EVOLUTION_PRESET_VERSION
+    ) {
+      result.push(cloneDefaultWorldEvolutionPreset())
+      return
+    }
+
+    result.push(preset)
+  })
+
+  if (!found) {
+    result.unshift(cloneDefaultWorldEvolutionPreset())
+  }
+
+  return result
 }
 
 export function normalizeWorldEvolutionConfig(rawConfig = {}) {
@@ -616,9 +667,10 @@ export function normalizeWorldEvolutionConfig(rawConfig = {}) {
     Math.floor(Number(normalized.lastEvolutionAt) || 0)
   )
 
-  const presetList = Array.isArray(normalized.presets) && normalized.presets.length > 0
-    ? normalized.presets.map((preset, index) => normalizePreset(preset, index))
+  const presetSource = Array.isArray(normalized.presets) && normalized.presets.length > 0
+    ? ensureBuiltinWorldEvolutionPreset(normalized.presets)
     : cloneData(DEFAULT_WORLD_EVOLUTION_PRESETS)
+  const presetList = presetSource.map((preset, index) => normalizePreset(preset, index))
 
   normalized.presets = presetList
 
@@ -1029,6 +1081,7 @@ export function buildWorldEvolutionCharacterRoster(variableState = {}) {
     const race = normalizeText(npc.种族 ?? npc.race, '未知')
     const job = normalizeText(npc.职业 ?? npc.job, '未知')
     const level = npc.等级 ?? npc.level ?? '?'
+    const exp = npc.经验 ?? npc.exp ?? npc.experience ?? 0
     const adventureRank = normalizeText(npc.冒险等级 ?? npc.adventureRank, '无')
     const currentAction = normalizeText(npc.当前行动 ?? npc.currentAction, '未知')
     const shortGoal = normalizeText(npc.短期目标 ?? npc.shortTermGoal, '未知')
@@ -1056,7 +1109,7 @@ export function buildWorldEvolutionCharacterRoster(variableState = {}) {
 
     rosterLines.push(
       `- npcId: ${npcId} | 姓名: ${name} | 分类: ${category}`,
-      `  基础: 性别:${gender} | 年龄:${age} | 种族:${race} | 职业:${job} | Lv.${level} | 冒险等级:${adventureRank}`,
+      `  基础: 性别:${gender} | 年龄:${age} | 种族:${race} | 职业:${job} | Lv.${level} | 经验:${exp} | 冒险等级:${adventureRank}`,
       `  位置: ${locationText}`,
       `  属性: ${attributesText}`,
       `  当前行动: ${currentAction}`,
@@ -1338,6 +1391,15 @@ function normalizeCharacterUpdatesPayload(updates = {}) {
   )
   if (level !== null) {
     normalized.等级 = level
+  }
+
+  const exp = normalizeIntegerField(
+    pickSourceValue(source, ['经验', 'exp', 'experience']),
+    null,
+    0
+  )
+  if (exp !== null) {
+    normalized.经验 = exp
   }
 
   const attributePatch = cloneObjectValue(
@@ -1650,6 +1712,10 @@ function mapNpcAliasPathToDraft(pathParts = []) {
 
   if (['等级', 'level'].includes(first)) {
     return ['updates', '等级', ...rest]
+  }
+
+  if (['经验', 'exp', 'experience'].includes(first)) {
+    return ['updates', '经验', ...rest]
   }
 
   if (['冒险等级', 'adventureRank', 'rank'].includes(first)) {

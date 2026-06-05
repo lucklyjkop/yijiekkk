@@ -1290,11 +1290,15 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  image-rendering: auto;
+  -ms-interpolation-mode: bicubic;
+  backface-visibility: hidden;
+  transform: translateZ(0);
   transition: transform 0.3s;
 }
 
 .image-card:hover .card-thumbnail img {
-  transform: scale(1.05);
+  transform: translateZ(0) scale(1.015);
 }
 
 .generating-overlay, .failed-overlay, .loading-overlay {
@@ -1505,6 +1509,8 @@ onBeforeUnmount(() => {
   max-width: 90vw;
   max-height: 75vh;
   object-fit: contain;
+  image-rendering: auto;
+  -ms-interpolation-mode: bicubic;
   border-radius: 8px;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
 }

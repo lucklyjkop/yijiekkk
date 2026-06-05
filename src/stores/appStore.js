@@ -15,6 +15,7 @@ import {
   normalizeDlcVariablePromptPreset
 } from '../utils/dlc-variable-design'
 import { normalizeStoryBookPromptSettings, STORYBOOK_PROMPT_TEMPLATE_FORCE_RESET_VERSION } from '../utils/storybook-utils'
+import { BUILTIN_PRESET_PACK_IDS, BUILTIN_WORLD_BOOK_ID } from '../utils/builtin-packs'
 
 
 function createDefaultMemorySystemConfig() {
@@ -963,6 +964,12 @@ function normalizeDlcWorldBookPack(rawPack = {}) {
     description: String(safePack.description || '').trim(),
     createdAt: Number(safePack.createdAt || 0) || 0,
     updatedAt: Number(safePack.updatedAt || 0) || 0,
+    builtin: safePack.builtin === true,
+    builtinLabel: String(safePack.builtinLabel || '').trim(),
+    builtinKind: String(safePack.builtinKind || '').trim(),
+    builtinVersion: String(safePack.builtinVersion || '').trim(),
+    builtinUserModified: safePack.builtinUserModified === true,
+    originalData: isPlainObject(safePack.originalData) ? cloneSerializable(safePack.originalData, {}) : undefined,
     entries: type === 'storybook'
       ? []
       : (Array.isArray(safePack.entries) ? safePack.entries.map(entry => normalizeDlcWorldBookEntry(entry)) : []),
@@ -1377,8 +1384,11 @@ export const useAppStore = defineStore('app', () => {
     endCond: '',
     worldEvolution: getDefaultWorldEvolutionConfig(),
     interactionSystem: getDefaultInteractionSystemConfig(),
+    battleSystem: {
+      enabled: true
+    },
     variableSystem: {
-      enabled: false
+      enabled: true
     }
   })
   const gameGlobalVars = ref([]) // 游戏内的全局变量定义（用于重置）
@@ -2511,7 +2521,7 @@ edgeRole 说明：main=主线推进，side=支线扩展，branch_main=分支主�
     // 重置运行时状态
     // 获取默认配置
     const variableSystem = useVariableSystem()
-    const defaultVarConfig = variableSystem.getDefaultVariableSystemConfig ? variableSystem.getDefaultVariableSystemConfig() : { enabled: false }
+    const defaultVarConfig = variableSystem.getDefaultVariableSystemConfig ? variableSystem.getDefaultVariableSystemConfig() : { enabled: true }
     const defaultInteractionConfig = getDefaultInteractionSystemConfig()
     config.value = initialConfig || {
       theme: '',
@@ -2519,6 +2529,9 @@ edgeRole 说明：main=主线推进，side=支线扩展，branch_main=分支主�
       endCond: '',
       worldEvolution: getDefaultWorldEvolutionConfig(),
       interactionSystem: defaultInteractionConfig,
+      battleSystem: {
+        enabled: true
+      },
       variableSystem: defaultVarConfig
     }
     if (initialConfig) {
@@ -2528,6 +2541,11 @@ edgeRole 说明：main=主线推进，side=支线扩展，branch_main=分支主�
       }
       if (!config.value.interactionSystem) {
         config.value.interactionSystem = defaultInteractionConfig
+      }
+      if (!config.value.battleSystem || typeof config.value.battleSystem !== 'object') {
+        config.value.battleSystem = { enabled: true }
+      } else if (config.value.battleSystem.enabled !== false) {
+        config.value.battleSystem.enabled = true
       }
       config.value.worldEvolution = normalizeWorldEvolutionConfig(config.value.worldEvolution)
       config.value.interactionSystem = normalizeInteractionSystemConfig(config.value.interactionSystem)
@@ -2571,7 +2589,7 @@ edgeRole 说明：main=主线推进，side=支线扩展，branch_main=分支主�
         if (!savedVariableSystem || !hasValidVariablePresets) {
           const defaultVariableSystemConfig = variableSystem.getDefaultVariableSystemConfig
             ? variableSystem.getDefaultVariableSystemConfig()
-            : { enabled: false }
+            : { enabled: true }
 
           config.value.variableSystem = {
             ...defaultVariableSystemConfig,
@@ -2581,6 +2599,11 @@ edgeRole 说明：main=主线推进，side=支线扩展，branch_main=分支主�
         }
         if (!config.value.interactionSystem) {
           config.value.interactionSystem = getDefaultInteractionSystemConfig()
+        }
+        if (!config.value.battleSystem || typeof config.value.battleSystem !== 'object') {
+          config.value.battleSystem = { enabled: true }
+        } else if (config.value.battleSystem.enabled !== false) {
+          config.value.battleSystem.enabled = true
         }
         config.value.worldEvolution = normalizeWorldEvolutionConfig(config.value.worldEvolution)
         config.value.interactionSystem = normalizeInteractionSystemConfig(config.value.interactionSystem)
@@ -4052,6 +4075,10 @@ edgeRole 说明：main=主线推进，side=支线扩展，branch_main=分支主�
    */
   async function deleteWorldInfoPack(id) {
     try {
+      if (String(id || '').trim() === BUILTIN_WORLD_BOOK_ID) {
+        console.warn('内置世界书不能删除:', id)
+        return false
+      }
       await db.deleteWorldInfoPack(id)
       return true
     } catch (e) {
@@ -4351,6 +4378,10 @@ edgeRole 说明：main=主线推进，side=支线扩展，branch_main=分支主�
    */
   async function deletePresetPack(id) {
     try {
+      if (BUILTIN_PRESET_PACK_IDS.includes(String(id || '').trim())) {
+        console.warn('内置预设不能删除:', id)
+        return false
+      }
       await db.deletePresetPack(id)
       return true
     } catch (e) {

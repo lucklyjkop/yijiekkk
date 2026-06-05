@@ -264,7 +264,10 @@ function applyNativeShellBodyClass() {
 }
 
 async function bootstrap() {
-  const { default: App } = await import('./App.vue')
+  const isBattlePreview = new URLSearchParams(window.location.search).has('battlePreview')
+  const { default: App } = isBattlePreview
+    ? await import('./components/BattlePreview.vue')
+    : await import('./App.vue')
   const app = createApp(App)
   const pinia = createPinia()
 

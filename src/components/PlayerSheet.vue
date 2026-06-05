@@ -313,7 +313,7 @@
                         @click="selectTSItem(item, item._type)"
                       >
                         <div class="skill-node-icon-wrapper">
-                          <img :src="getRandomSkillIcon(item._name)" class="skill-node-icon" />
+                          <img :src="getPlayerDetailSkillIcon(item._name)" class="skill-node-icon" />
                         </div>
                         <div class="skill-node-name">{{ item._name }}</div>
                       </div>
@@ -329,7 +329,7 @@
                   <div v-if="selectedTSItem" class="ts-detail-content">
                     <div class="ts-detail-header">
                       <div class="ts-detail-visual-icon">
-                        <img :src="getRandomSkillIcon(selectedTSItem.name)" style="width: 48px; height: 48px; object-fit: contain;" />
+                        <img :src="getPlayerDetailSkillIcon(selectedTSItem.name)" style="width: 48px; height: 48px; object-fit: contain;" />
                       </div>
                       <div class="ts-detail-header-info">
                         <div class="ts-detail-title">{{ selectedTSItem.name }}</div>
@@ -348,7 +348,7 @@
                     
                     <div class="ts-desc-box custom-scrollbar-wrapper">
                       <div class="ts-desc-bg-icon">
-                        <img :src="getRandomSkillIcon(selectedTSItem.name)" style="width: 120px; height: 120px; object-fit: contain; opacity: 0.1;" />
+                        <img :src="getPlayerDetailSkillIcon(selectedTSItem.name)" style="width: 120px; height: 120px; object-fit: contain; opacity: 0.1;" />
                       </div>
                       <div class="ts-detail-desc-card" style="position: relative; z-index: 1;">
                         <div class="ts-detail-desc-title"><i class="fas fa-quote-left"></i> 描述 DESCRIPTION</div>
@@ -450,6 +450,23 @@
                     <span>保存修改</span>
                   </button>
                 </div>
+
+                <label class="settings-toggle-row" :class="{ active: battleSystemEnabled }">
+                  <span class="settings-toggle-title">
+                    <img src="/Icons_Essential/v1.2/Icons/Gear.png" class="settings-field-icon" />
+                    <span>战斗系统</span>
+                  </span>
+                  <span class="settings-toggle-copy">
+                    <strong>{{ battleSystemEnabled ? '开启' : '关闭' }}</strong>
+                    <small>{{ battleSystemEnabled ? '识别战斗标签并切换界面' : '战斗标签按普通剧情处理' }}</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    :checked="battleSystemEnabled"
+                    @change="handleBattleSystemToggle"
+                  />
+                  <span class="settings-toggle-switch" aria-hidden="true"></span>
+                </label>
 
                 <!-- 提示信息 -->
                 <div class="settings-hint-box">
@@ -667,8 +684,9 @@ import { useVariableSystem } from '../composables/useVariableSystem'
 import { DLC_UI_LABEL_PATHS, getDlcUiLabel, getDlcVariableDisplayName } from '../utils/dlc-variable-design'
 import { useStoryImage } from '../composables/useStoryImage'
 import { db } from '../utils/db'
-import defaultMalePortrait from '../assets/default_male_portrait.png'
-import defaultFemalePortrait from '../assets/default_female_portrait.png'
+import { getPlayerDetailSkillIcon } from '../utils/player-detail-skill-icons'
+import defaultMaleIcon from '../assets/default_male_icon.png'
+import defaultFemaleIcon from '../assets/default_female_icon.png'
 import PortraitUpload from './PortraitUpload.vue'
 
 const props = defineProps({
@@ -1267,12 +1285,12 @@ const realLifeData = computed(() => {
 const displayPortrait = computed(() => {
   if (props.portraitUrl) return props.portraitUrl
   
-  // 如果没有传入头像URL，使用默认头像
+  // 如果没有传入头像URL，使用默认图标
   const gender = String(realCharacterData.value.gender ?? '').toLowerCase()
   if (gender === 'female' || gender === '女') {
-    return defaultFemalePortrait
+    return defaultFemaleIcon
   }
-  return defaultMalePortrait
+  return defaultMaleIcon
 })
 
 const characterName = computed(() => realCharacterData.value.name || 'No Name')
@@ -2847,6 +2865,24 @@ function switchTabForAgent(tab = 'attributes') {
 const editPlayerName = ref('')
 const editPlayerBackground = ref('')
 const settingsFieldsInitialized = ref(false)
+const battleSystemEnabled = computed(() => store.config?.battleSystem?.enabled !== false)
+
+function ensureBattleSystemConfig() {
+  if (!store.config || typeof store.config !== 'object') store.config = {}
+  if (!store.config.battleSystem || typeof store.config.battleSystem !== 'object') {
+    store.config.battleSystem = { enabled: true }
+  }
+  if (store.config.battleSystem.enabled !== false) {
+    store.config.battleSystem.enabled = true
+  }
+  return store.config.battleSystem
+}
+
+async function handleBattleSystemToggle(event) {
+  const config = ensureBattleSystemConfig()
+  config.enabled = event?.target?.checked === true
+  await store.saveGame()
+}
 
 // 当切换到 settings 标签页时，初始化编辑字段
 watch(currentTab, (newVal) => {
@@ -3167,8 +3203,16 @@ defineExpose({
 .portrait-frame.clickable:hover .portrait-hover-overlay {
   opacity: 1;
 }
-.char-img { width: 100%; height: 100%; object-fit: cover; filter: sepia(0.2) contrast(1.1); }
-.dark-mode .char-img { filter: brightness(2) contrast(1.1) grayscale(1) invert(1); }
+.char-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: auto !important;
+  -ms-interpolation-mode: bicubic;
+  backface-visibility: hidden;
+  filter: sepia(0.2) contrast(1.1);
+}
+.dark-mode .char-img { filter: sepia(0.2) contrast(1.1); }
 
 .placeholder-img { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 60px; color: var(--text-dim); opacity: 0.3; }
 
@@ -5301,7 +5345,7 @@ defineExpose({
 .settings-form-container {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   padding: 4px 8px;
 }
 
@@ -5366,8 +5410,8 @@ defineExpose({
   line-height: 1.6;
   outline: none;
   resize: vertical;
-  min-height: 100px;
-  max-height: 220px;
+  min-height: 72px;
+  max-height: 150px;
   transition: border-color 0.25s, box-shadow 0.25s;
   box-sizing: border-box;
 }
@@ -5437,6 +5481,100 @@ defineExpose({
 .settings-btn-save:not(:disabled):hover {
   background: linear-gradient(135deg, rgba(198, 166, 100, 0.35), rgba(198, 166, 100, 0.15));
   box-shadow: 0 2px 12px rgba(198, 166, 100, 0.2);
+}
+
+.settings-toggle-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: linear-gradient(135deg, rgba(198, 166, 100, 0.08), rgba(255, 255, 255, 0.2));
+  border: 1.5px solid var(--panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.25s, box-shadow 0.25s, background 0.25s;
+  box-sizing: border-box;
+}
+
+.settings-toggle-row:hover,
+.settings-toggle-row.active {
+  border-color: var(--accent-gold);
+  box-shadow: 0 2px 14px rgba(198, 166, 100, 0.16);
+}
+
+.settings-toggle-row input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.settings-toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-gold);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+.settings-toggle-switch {
+  position: relative;
+  width: 46px;
+  height: 24px;
+  border: 1px solid rgba(140, 115, 86, 0.55);
+  border-radius: 999px;
+  background: rgba(60, 50, 42, 0.16);
+  box-shadow: inset 0 1px 5px rgba(40, 30, 20, 0.18);
+}
+
+.settings-toggle-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #8c7356;
+  box-shadow: 0 1px 4px rgba(40, 30, 20, 0.28);
+  transition: transform 0.25s, background 0.25s, box-shadow 0.25s;
+}
+
+.settings-toggle-row.active .settings-toggle-switch {
+  background: rgba(198, 166, 100, 0.24);
+  border-color: var(--accent-gold);
+}
+
+.settings-toggle-row.active .settings-toggle-switch::after {
+  transform: translateX(21px);
+  background: var(--accent-gold);
+  box-shadow: 0 0 10px rgba(198, 166, 100, 0.38);
+}
+
+.settings-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.settings-toggle-copy strong {
+  color: var(--text-main);
+  font-size: 13px;
+  letter-spacing: 0.5px;
+}
+
+.settings-toggle-copy small {
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-hint-box {

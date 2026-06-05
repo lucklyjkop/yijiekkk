@@ -5,6 +5,7 @@ import { formatWorldEventsSummary } from './world-events'
 import { getDlcVariableDisplayName, restoreCanonicalVariableSnapshot } from './dlc-variable-design'
 import { shouldSuppressCharacterWorldBookEntry } from './npc-worldbook'
 import {
+  compareWorldInfoEntriesBySendOrder,
   scanWorldInfo as runWorldInfoScan,
   world_info_logic as engine_world_info_logic,
   world_info_position as engine_world_info_position
@@ -902,7 +903,7 @@ export function buildChatMessages(chatHistory, context, params = {}) {
     const depthItems = []; // Position 4: At Depth
     
     // 重新排序：Order 小 -> 大，以便 join 后 Order 大的在下方
-    activeWI.sort((a, b) => (a.order || 0) - (b.order || 0));
+    activeWI.sort(compareWorldInfoEntriesBySendOrder);
 
     for (const entry of activeWI) {
         const content = macroEngine.process(entry.content);

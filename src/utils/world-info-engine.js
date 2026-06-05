@@ -41,6 +41,42 @@ export const world_info_position = {
 const WI_DEFAULT_SCAN_DEPTH = 4
 const WI_MAX_RECURSION_STEPS = 10
 
+function toFiniteNumber(value, fallback = 0) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : fallback
+}
+
+function getSendPositionRank(entry) {
+  const position = toFiniteNumber(entry?.position ?? entry?.insertion_position, world_info_position.before)
+  if (position === world_info_position.before) return 0
+  if (position === world_info_position.atDepth) return 2
+  return 1
+}
+
+/**
+ * Sort world info entries in the same order they are assembled for sending.
+ * Before Char entries are sent first, non-depth After entries next, then At Depth
+ * entries inside chat history. Entries in the same bucket follow ascending order.
+ */
+export function compareWorldInfoEntriesBySendOrder(a, b) {
+  const rankA = getSendPositionRank(a)
+  const rankB = getSendPositionRank(b)
+  const rankDiff = rankA - rankB
+  if (rankDiff !== 0) return rankDiff
+
+  if (rankA === 2) {
+    const depthDiff = toFiniteNumber(a?.depth, 4) - toFiniteNumber(b?.depth, 4)
+    if (depthDiff !== 0) return depthDiff
+  }
+
+  const orderDiff = toFiniteNumber(a?.order, 100) - toFiniteNumber(b?.order, 100)
+  if (orderDiff !== 0) return orderDiff
+
+  const nameA = String(a?.comment || a?.name || a?.uid || a?.id || '')
+  const nameB = String(b?.comment || b?.name || b?.uid || b?.id || '')
+  return nameA.localeCompare(nameB, 'zh-Hans')
+}
+
 function escapeRegex(s) {
   return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -367,7 +403,7 @@ export function scanWorldInfo(chatHistory, worldInfoPack, globalScanData = '', r
     }
   }
 
-  // 按 order 倒序：order 大的先出，调用方再决定是反着拼还是正着拼
-  allActivated.sort((a, b) => (Number(b?.order) || 0) - (Number(a?.order) || 0))
+  // Keep the scan result in the same order the prompt builder sends entries.
+  allActivated.sort(compareWorldInfoEntriesBySendOrder)
   return allActivated
 }

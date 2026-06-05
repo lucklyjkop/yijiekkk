@@ -29,7 +29,8 @@ contextBridge.exposeInMainWorld('yishijieNative', {
     } catch {
       return false
     }
-  }
+  },
+  exportFile: (opts) => ipcRenderer.invoke('yishijie-file:export', opts || {})
 })
 
 // ===== OTA 资源热更新桥（与 Capacitor 插件保持相同 API 形状） =====

@@ -924,6 +924,7 @@ import { DEFAULT_PORTRAIT_PROMPT_TEMPLATE } from '../composables/useCharacterPor
 import { useNotification } from '../composables/useNotification'
 import { useDialog } from '../composables/useDialog'
 import { soundManager } from '../utils/sound'
+import { exportFile } from '../utils/export-file'
 import { createImportedComfyWorkflowRecord, getComfyWorkflowExportFileName } from '../utils/comfyui-workflow'
 import { createComfyWorkflowDataPngBlob, extractComfyWorkflowFromPng } from '../utils/comfyui-workflow-png'
 import startBg from '../assets/start_bg.jpg'
@@ -1410,14 +1411,7 @@ function clearComfyWorkflow() {
 }
 
 function downloadBlob(blob, fileName) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  void exportFile(blob, fileName, { title: 'Export file' })
 }
 
 function exportComfyWorkflowJson(kind = 'primary') {

@@ -10,6 +10,22 @@ import {
 } from '../utils/comfyui-workflow'
 import { nativeFetch } from '../utils/capacitor-http'
 
+const DEFAULT_IMAGE_PROXY_API_BASE_URL = 'https://api.yijzsl.online/api'
+
+function getImageProxyApiBaseUrl() {
+  const configured = String(
+    import.meta.env?.VITE_IMAGE_PROXY_API_BASE_URL
+    || import.meta.env?.VITE_API_BASE_URL
+    || DEFAULT_IMAGE_PROXY_API_BASE_URL
+  ).trim()
+  return configured.replace(/\/+$/, '')
+}
+
+function isLikelyCorsFetchError(error) {
+  const message = String(error?.message || error || '')
+  return /CORS|Failed to fetch|NetworkError|Cross-Origin|Load failed|fetch/i.test(message)
+}
+
 // --- 默认负面提示词 ---
 export const DEFAULT_NEGATIVE_PROMPT = 'lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry'
 
@@ -679,6 +695,43 @@ export function useStoryImage() {
     }
   }
 
+  const fetchOpenAICompatibleViaProxy = async (endpoint, apiKey, requestBody) => {
+    const proxyBaseUrl = getImageProxyApiBaseUrl()
+    if (!proxyBaseUrl) throw new Error('未配置生图代理地址')
+
+    const proxyResp = await nativeFetch(`${proxyBaseUrl}/image-proxy/openai-compatible`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        endpoint,
+        apiKey,
+        body: requestBody
+      })
+    })
+
+    const rawText = await proxyResp.text()
+    let proxyData = {}
+
+    if (rawText) {
+      try {
+        proxyData = JSON.parse(rawText)
+      } catch {
+        throw new Error(rawText || '生图代理返回了无法解析的响应')
+      }
+    }
+
+    if (!proxyResp.ok) {
+      throw new Error(proxyData?.message || proxyData?.error?.message || rawText || `生图代理请求失败 (${proxyResp.status})`)
+    }
+
+    return new Response(new Blob([JSON.stringify(proxyData)], { type: 'application/json' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
+    })
+  }
+
   const createBlobFromBase64 = (base64Data, mimeType = 'image/png') => {
     const binary = atob(String(base64Data || ''))
     const bytes = new Uint8Array(binary.length)
@@ -797,11 +850,18 @@ export function useStoryImage() {
     }
 
     const { requestUrl, headers } = buildOpenAICompatibleRequestTarget(endpoint, apiKey)
-    const resp = await nativeFetch(requestUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(requestBody)
-    })
+    let resp
+
+    try {
+      resp = await nativeFetch(requestUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(requestBody)
+      })
+    } catch (error) {
+      if (!isLikelyCorsFetchError(error)) throw error
+      resp = await fetchOpenAICompatibleViaProxy(endpoint, apiKey, requestBody)
+    }
 
     const rawText = await resp.text()
     let responseData = {}

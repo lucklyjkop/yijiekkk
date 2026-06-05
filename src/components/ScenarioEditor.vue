@@ -540,6 +540,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { soundManager } from '../utils/sound'
+import { exportFile } from '../utils/export-file'
 import { useDialog } from '../composables/useDialog'
 import { useAppStore } from '../stores/appStore'
 import { db } from '../utils/db'
@@ -754,7 +755,7 @@ function importRegexScripts() {
   input.click()
 }
 
-function exportRegexScripts() {
+async function exportRegexScripts() {
   playClick()
   const data = formData.value.regex_scripts || []
   if (data.length === 0) {
@@ -762,15 +763,7 @@ function exportRegexScripts() {
     return
   }
   const jsonText = JSON.stringify(data, null, 2)
-  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${formData.value.name || '剧本'}_正则配置.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(blob, `${formData.value.name || '剧本'}_正则配置.json`, { title: 'Export scenario regex' })
 }
 
 const formData = ref({

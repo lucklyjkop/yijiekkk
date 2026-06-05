@@ -47,6 +47,15 @@
                     >
                       <i class="fas fa-arrow-left"></i>
                     </button>
+                    <button
+                      v-if="isBuiltinPack(selectedPack)"
+                      class="builtin-badge detail-builtin-badge"
+                      @click="restoreBuiltinPack(selectedPack)"
+                      @mouseenter="soundManager.playHover()"
+                      title="恢复默认"
+                    >
+                      内置
+                    </button>
                     <div class="detail-title-group">
                       <div class="detail-meta">
                         <span>{{ selectedPack.storyGraph?.nodes?.length || 0 }} 个节点</span>
@@ -83,6 +92,15 @@
                     >
                       <i class="fas fa-arrow-left"></i>
                     </button>
+                    <button
+                      v-if="isBuiltinPack(selectedPack)"
+                      class="builtin-badge detail-builtin-badge"
+                      @click="restoreBuiltinPack(selectedPack)"
+                      @mouseenter="soundManager.playHover()"
+                      title="恢复默认"
+                    >
+                      内置
+                    </button>
                     <div class="detail-title-group">
                       <input
                         v-model="selectedPack.name"
@@ -110,8 +128,8 @@
                   <div class="detail-scroll-area">
                     <div class="entries-list">
                       <div
-                        v-for="(entry, idx) in selectedPack.entries"
-                        :key="idx"
+                        v-for="entry in selectedPackEntriesInSendOrder"
+                        :key="entry.uid || entry.id || entry.comment"
                         class="entry-item"
                         :class="{ expanded: entry.expanded, disabled: !entry.enabled }"
                       >
@@ -143,7 +161,7 @@
                             </div>
                           </div>
                           <div class="header-right">
-                            <button class="icon-btn delete-entry" @click.stop="deleteEntry(idx)" title="删除条目">
+                            <button class="icon-btn delete-entry" @click.stop="deleteEntry(entry)" title="删除条目">
                               <i class="fas fa-trash-alt"></i>
                             </button>
                             <i class="fas fa-chevron-down expand-icon"></i>
@@ -195,11 +213,11 @@
                                 <div class="properties-row">
                                   <div class="prop-item">
                                     <label>插入顺序 (Order)</label>
-                                    <input type="number" v-model.number="entry.order" class="dark-input number" @change="markDirty">
+                                    <input type="number" v-model.number="entry.order" class="dark-input number" @input="markDirtyAndSortEntries" @change="markDirtyAndSortEntries">
                                   </div>
                                   <div class="prop-item">
                                     <label>位置 (Position)</label>
-                                    <select v-model.number="entry.position" class="dark-input" style="width: 120px" @change="markDirty">
+                                    <select v-model.number="entry.position" class="dark-input" style="width: 120px" @change="markDirtyAndSortEntries">
                                       <option :value="0">Before Char</option>
                                       <option :value="1">After Char</option>
                                       <option :value="4">@Depth</option>
@@ -207,7 +225,7 @@
                                   </div>
                                   <div class="prop-item" v-if="entry.position === 4">
                                     <label>深度 (Depth)</label>
-                                    <input type="number" v-model.number="entry.depth" class="dark-input number" @change="markDirty">
+                                    <input type="number" v-model.number="entry.depth" class="dark-input number" @input="markDirtyAndSortEntries" @change="markDirtyAndSortEntries">
                                   </div>
                                   <div class="prop-item">
                                     <label>概率 (%)</label>
@@ -328,6 +346,15 @@
                       @mouseenter="soundManager.playHover()"
                     >
                       <div class="item-glow"></div>
+                      <button
+                        v-if="isBuiltinPack(pack)"
+                        class="builtin-badge"
+                        @click.stop="restoreBuiltinPack(pack)"
+                        @mouseenter="soundManager.playHover()"
+                        title="恢复默认"
+                      >
+                        内置
+                      </button>
                       <div class="pack-icon" :class="{ story: isStoryBook(pack) }">
                         <i :class="isStoryBook(pack) ? 'fas fa-diagram-project' : 'fas fa-book'"></i>
                       </div>
@@ -371,6 +398,8 @@
                         
                         <button
                           class="icon-btn delete"
+                          :class="{ disabled: isBuiltinPack(pack) }"
+                          :disabled="isBuiltinPack(pack)"
                           @click="deletePack(pack.id)"
                           @mouseenter="soundManager.playHover()"
                           title="删除"
@@ -423,8 +452,11 @@ import { useDialog } from '../composables/useDialog'
 import { useNotification } from '../composables/useNotification'
 import { useApi } from '../composables/useApi'
 import { ensureStoryGraph, getDefaultStorylineExpandPromptTemplate, getDefaultStorylinePromptTemplate, normalizeExpandedStoryGraph } from '../utils/storybook-utils'
+import { compareWorldInfoEntriesBySendOrder } from '../utils/world-info-engine'
 import StoryBookGraphEditor from './StoryBookGraphEditor.vue'
 import startBg from '../assets/start_bg.jpg'
+import { createJsonExportBlob, exportFile } from '../utils/export-file'
+import { BUILTIN_WORLD_BOOK_ID, BUILTIN_WORLD_BOOK_VERSION, createBuiltinWorldBookPack, isBuiltinPack, sortBuiltinFirst } from '../utils/builtin-packs'
 
 const props = defineProps({
   visible: Boolean
@@ -472,6 +504,14 @@ const currentModeSubtitle = computed(() => activeMode.value === 'storybook' ? 'S
 const importButtonLabel = computed(() => activeMode.value === 'storybook' ? '导入剧情书' : '导入酒馆世界书')
 const createButtonLabel = computed(() => activeMode.value === 'storybook' ? '新建剧情书' : '新建世界书')
 const storyApiPresets = computed(() => Array.isArray(store.globalConfig?.apiPresets) ? store.globalConfig.apiPresets : [])
+const selectedPackEntriesInSendOrder = computed(() => {
+  if (!selectedPack.value || isStoryBook(selectedPack.value)) return []
+  const entries = Array.isArray(selectedPack.value.entries) ? selectedPack.value.entries : []
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => compareWorldInfoEntriesBySendOrder(a.entry, b.entry) || a.index - b.index)
+    .map(item => item.entry)
+})
 
 // 监听可见性变化，刷新列表
 watch(() => props.visible, async (newVal) => {
@@ -553,7 +593,24 @@ onUnmounted(() => {
 })
 
 async function loadPacks() {
-  packs.value = await store.getWorldInfoPacks()
+  const loadedPacks = await store.getWorldInfoPacks()
+  const builtinPack = loadedPacks.find(pack => String(pack?.id || '') === BUILTIN_WORLD_BOOK_ID)
+  if (!builtinPack) {
+    await store.saveWorldInfoPack(createBuiltinWorldBookPack())
+    packs.value = sortBuiltinFirst(await store.getWorldInfoPacks())
+  } else {
+    const needsBuiltinRefresh = !isBuiltinPack(builtinPack) ||
+      (
+        builtinPack?.builtinUserModified !== true &&
+        String(builtinPack?.builtinVersion || '') !== BUILTIN_WORLD_BOOK_VERSION
+      )
+    if (needsBuiltinRefresh) {
+      await store.saveWorldInfoPack(createBuiltinWorldBookPack())
+      packs.value = sortBuiltinFirst(await store.getWorldInfoPacks())
+    } else {
+      packs.value = sortBuiltinFirst(loadedPacks)
+    }
+  }
   currentPackIds.value = await store.getCurrentWorldInfoPackIds()
   currentStoryBookPackId.value = await store.getCurrentStoryBookPackId()
 }
@@ -790,6 +847,8 @@ function viewDetails(pack) {
   }
   if (isStoryBook(cloned)) {
     cloned.storyGraph = ensureStoryGraph(cloned.storyGraph)
+  } else {
+    sortWorldBookEntriesBySendOrder(cloned)
   }
   selectedPack.value = cloned
   isDirty.value = false
@@ -814,9 +873,17 @@ async function savePackData() {
   if (!selectedPack.value) return
 
   const packToSave = JSON.parse(JSON.stringify(selectedPack.value))
+  if (isBuiltinPack(packToSave)) {
+    packToSave.builtin = true
+    packToSave.builtinLabel = '内置'
+    packToSave.builtinKind = 'worldbook'
+    packToSave.builtinVersion = BUILTIN_WORLD_BOOK_VERSION
+    packToSave.builtinUserModified = true
+  }
   if (isStoryBook(packToSave)) {
     packToSave.storyGraph = ensureStoryGraph(packToSave.storyGraph)
   } else {
+    sortWorldBookEntriesBySendOrder(packToSave)
     packToSave.entries = packToSave.entries.map(entry => {
       // 关键修复：保存时仅以 UI 编辑用的 keysStr/secondaryKeysStr/excludeKeysStr
       // 为权威来源解析关键词。即使为空字符串也保存为空数组，不再 fallback
@@ -885,6 +952,33 @@ async function savePackData() {
   soundManager.playConfirm()
 }
 
+async function restoreBuiltinPack(pack) {
+  if (!isBuiltinPack(pack)) return
+  soundManager.playClick()
+  const confirmed = await dialog.confirm('确定要将这个内置世界书恢复为默认内容吗？当前修改会被覆盖。')
+  if (!confirmed) return
+
+  const restoredPack = createBuiltinWorldBookPack()
+  await store.saveWorldInfoPack(restoredPack)
+  if (selectedPack.value && String(selectedPack.value.id || '') === BUILTIN_WORLD_BOOK_ID) {
+    selectedPack.value = JSON.parse(JSON.stringify(restoredPack))
+    if (Array.isArray(selectedPack.value.entries)) {
+      selectedPack.value.entries = selectedPack.value.entries.map(entry => ({
+        ...entry,
+        keysStr: normalizeWorldBookKeys(entry.key).join(', '),
+        secondaryKeysStr: normalizeWorldBookKeys(entry.keysecondary).join(', '),
+        excludeKeysStr: normalizeWorldBookKeys(entry.exclude_key).join(', '),
+        enabled: entry.disable === true ? false : (entry.enabled !== false),
+        expanded: false,
+        showLogic: false
+      }))
+    }
+    isDirty.value = false
+  }
+  await loadPacks()
+  soundManager.playSuccess()
+}
+
 function toggleEntry(entry) {
   soundManager.playClick()
   entry.expanded = !entry.expanded
@@ -892,6 +986,19 @@ function toggleEntry(entry) {
 
 function markDirty() {
   isDirty.value = true
+}
+
+function sortWorldBookEntriesBySendOrder(pack = selectedPack.value) {
+  if (!pack || isStoryBook(pack) || !Array.isArray(pack.entries)) return
+  pack.entries = pack.entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => compareWorldInfoEntriesBySendOrder(a.entry, b.entry) || a.index - b.index)
+    .map(item => item.entry)
+}
+
+function markDirtyAndSortEntries() {
+  markDirty()
+  sortWorldBookEntriesBySendOrder()
 }
 
 function toggleEnabled(entry) {
@@ -937,18 +1044,23 @@ function addEntry() {
     expanded: true,
     showLogic: false
   })
-  markDirty()
+  markDirtyAndSortEntries()
 }
 
 function generateEntryUid() {
   return 'entry_' + Date.now().toString(36) + '_' + Math.random().toString(36).substr(2, 6)
 }
 
-async function deleteEntry(index) {
+async function deleteEntry(target) {
   soundManager.playClick()
   const confirmed = await dialog.confirm('确定要删除这个条目吗？')
   if (confirmed) {
-    selectedPack.value.entries.splice(index, 1)
+    const entries = Array.isArray(selectedPack.value?.entries) ? selectedPack.value.entries : []
+    const index = typeof target === 'number'
+      ? target
+      : entries.findIndex(entry => entry === target || (entry?.uid && entry.uid === target?.uid))
+    if (index < 0) return
+    entries.splice(index, 1)
     markDirty()
   }
 }
@@ -2083,19 +2195,13 @@ function buildWorldBookExportData(pack) {
   }
 }
 
-function exportPack(pack) {
+async function exportPack(pack) {
   soundManager.playClick()
 
   const exportData = buildWorldBookExportData(pack)
-  const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${isStoryBook(pack) ? '剧情书' : '世界书'}_${sanitizeFileName(pack?.name) || (isStoryBook(pack) ? '剧情书' : '世界书')}_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(createJsonExportBlob(exportData), `${isStoryBook(pack) ? '剧情书' : '世界书'}_${sanitizeFileName(pack?.name) || (isStoryBook(pack) ? '剧情书' : '世界书')}_${new Date().toISOString().slice(0, 10)}.json`, {
+    title: `??${isStoryBook(pack) ? '???' : '???'}?${pack?.name || '???'}`
+  })
 
   soundManager.playSuccess()
 }
@@ -2103,6 +2209,10 @@ function exportPack(pack) {
 async function deletePack(id) {
   soundManager.playClick()
   const pack = packs.value.find(item => item.id === id)
+  if (isBuiltinPack(pack)) {
+    await dialog.alert('内置世界书不能删除。点击左上角“内置”标识可以恢复默认。')
+    return
+  }
   const confirmed = await dialog.confirm(`确定要删除这个${isStoryBook(pack) ? '剧情书' : '世界书'}吗？`)
   if (confirmed) {
     await store.deleteWorldInfoPack(id)
@@ -2555,6 +2665,36 @@ function formatDate(timestamp) {
   opacity: 1;
 }
 
+.builtin-badge {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  z-index: 3;
+  border: 1px solid rgba(212, 168, 83, 0.55);
+  border-radius: 4px;
+  background: rgba(38, 30, 18, 0.92);
+  color: var(--gold-light);
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 1px;
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(212, 168, 83, 0.18);
+}
+
+.builtin-badge:hover {
+  border-color: var(--gold-primary);
+  background: rgba(74, 55, 24, 0.96);
+  color: #fff4c9;
+}
+
+.detail-builtin-badge {
+  position: static;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
 .pack-icon {
   width: 40px;
   height: 40px;
@@ -2715,6 +2855,18 @@ function formatDate(timestamp) {
 .icon-btn.delete:hover {
   background: rgba(255, 82, 82, 0.1);
   color: #ff5252;
+}
+
+.icon-btn:disabled,
+.icon-btn.disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.icon-btn.delete:disabled:hover,
+.icon-btn.delete.disabled:hover {
+  background: transparent;
+  color: var(--text-dim);
 }
 
 .empty-state {

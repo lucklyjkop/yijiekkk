@@ -554,6 +554,7 @@ import { useNotification } from '../composables/useNotification'
 import { useApi } from '../composables/useApi'
 import { useVariableSystem } from '../composables/useVariableSystem'
 import { soundManager } from '../utils/sound'
+import { exportFile } from '../utils/export-file'
 import {
   DEFAULT_INTERACTION_PRESETS,
   generateInteractionId,
@@ -999,7 +1000,7 @@ async function restoreDefaultPresets() {
   editingPreset.value = null
 }
 
-function exportPreset(preset) {
+async function exportPreset(preset) {
   soundManager.playClick()
 
   if (!preset || !Array.isArray(preset.worldBooks)) {
@@ -1016,33 +1017,20 @@ function exportPreset(preset) {
 
     const data = JSON.stringify([presetToExport], null, 2)
     const blob = new Blob([data], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
     const safeName = String(presetToExport.name || 'interaction_preset').replace(/[\\/:*?"<>|]/g, '_').trim() || 'interaction_preset'
-    a.href = url
-    a.download = `interaction_preset_${safeName}_${new Date().toISOString().slice(0, 10)}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    await exportFile(blob, `interaction_preset_${safeName}_${new Date().toISOString().slice(0, 10)}.json`, {
+      title: 'Export interaction preset'
+    })
   } catch (error) {
     console.error(error)
     notification.error('导出失败：请稍后重试')
   }
 }
 
-function exportAllPresets() {
+async function exportAllPresets() {
   soundManager.playClick()
   const data = JSON.stringify(localConfig.presets, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `interaction_presets_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(blob, `interaction_presets_${new Date().toISOString().slice(0, 10)}.json`, { title: 'Export JSON' })
 }
 
 function importPreset() {
@@ -1351,6 +1339,15 @@ async function persistChronicleExtraction(items = [], startFloor = 1, endFloor =
   await store.saveGame()
 }
 
+function sendChronicleToAdventureInput(chronicleText = '') {
+  const text = String(chronicleText || '').trim()
+  if (!text || typeof store.setPendingAdventureInputText !== 'function') return false
+
+  const npcName = String(currentCharacterName.value || '当前 NPC').trim()
+  store.setPendingAdventureInputText(`【人物互动：${npcName}】\n${text}`)
+  return true
+}
+
 async function extractChronicleRange(startFloor, endFloor, mode = 'manual') {
   if (isExtractingChronicle.value) return false
   if (!currentCharacterId.value) {
@@ -1373,6 +1370,7 @@ async function extractChronicleRange(startFloor, endFloor, mode = 'manual') {
     }
 
     await persistChronicleExtraction(items, startFloor, endFloor, chronicleText, mode)
+    sendChronicleToAdventureInput(chronicleText)
     notification.success(mode === 'auto' ? '已自动提炼最近未提炼区间' : '已提炼为人物事迹')
     return true
   } catch (error) {

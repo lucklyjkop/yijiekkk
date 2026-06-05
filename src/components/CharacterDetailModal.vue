@@ -81,11 +81,9 @@
           <div class="pixel-header">
             <div class="portrait-section">
               <div class="portrait-box" @click="handlePortraitClick" @contextmenu.prevent="handlePortraitMenu" @touchstart.prevent="startLongPress" @touchend="endLongPress" @touchcancel="cancelLongPress" style="cursor: pointer;">
-                <img src="/assets/pixel_ui/CharacterBox_56x57.png" class="portrait-frame-img" />
-                
                 <div class="portrait-content-layer">
                   <template v-if="isPortraitGenerating">
-                    <img v-if="displayPortraitUrl" :src="displayPortraitUrl" class="portrait-inner-img is-generating" />
+                    <img v-if="displayPortraitUrl" :src="displayPortraitUrl" class="portrait-inner-img is-generating" :class="{ 'is-default-icon': !hasCustomPortrait }" />
                     <i v-else class="fas fa-user portrait-placeholder is-generating"></i>
                     <div class="portrait-generating-overlay">
                       <div class="gen-spinner">
@@ -95,7 +93,7 @@
                     </div>
                   </template>
                   <template v-else>
-                    <img v-if="displayPortraitUrl" :src="displayPortraitUrl" class="portrait-inner-img" />
+                    <img v-if="displayPortraitUrl" :src="displayPortraitUrl" class="portrait-inner-img" :class="{ 'is-default-icon': !hasCustomPortrait }" />
                     <i v-else class="fas fa-user portrait-placeholder"></i>
                     <div class="portrait-hover-overlay">
                        <i class="fas fa-camera"></i>
@@ -156,6 +154,17 @@
                       <img src="/assets/pixel_ui/ValueBlue_120x8.png" class="bar-fill-img" :style="{ clipPath: `inset(0 ${100 - mpPercent}% 0 0)` }" />
                     </div>
                     <div class="bar-text">{{ currentMP }}/{{ maxMP }}</div>
+                  </div>
+                </div>
+
+                <div class="bar-row">
+                  <i class="fas fa-star bar-icon" style="color: #f97316; font-size: 16px; margin-right: 4px; text-shadow: 1px 1px 0 rgba(0,0,0,0.3);"></i>
+                  <div class="bar-wrapper">
+                    <img src="/assets/pixel_ui/ValueBar_128x16.png" class="bar-bg-img" />
+                    <div class="bar-fill-container">
+                      <div class="exp-fill-img" :style="{ clipPath: `inset(0 ${100 - characterExpPercent}% 0 0)` }"></div>
+                    </div>
+                    <div class="bar-text">{{ characterExpLabel }} {{ characterExpValue }}/{{ characterExpCap }}</div>
                   </div>
                 </div>
 
@@ -317,7 +326,7 @@
                    >
                      <div class="attribute-portrait-frame">
                        <template v-if="isPortraitGenerating">
-                         <img v-if="displayPortraitUrl" :src="displayPortraitUrl" class="attribute-portrait-img is-generating" />
+                         <img v-if="displayPortraitUrl" :src="displayPortraitUrl" class="attribute-portrait-img is-generating" :class="{ 'is-default-icon': !hasCustomPortrait }" />
                          <i v-else class="fas fa-user attribute-portrait-placeholder is-generating"></i>
                          <div class="portrait-generating-overlay">
                            <div class="gen-spinner">
@@ -327,7 +336,7 @@
                          </div>
                        </template>
                        <template v-else>
-                         <img v-if="displayPortraitUrl" :src="displayPortraitUrl" class="attribute-portrait-img" />
+                         <img v-if="displayPortraitUrl" :src="displayPortraitUrl" class="attribute-portrait-img" :class="{ 'is-default-icon': !hasCustomPortrait }" />
                          <i v-else class="fas fa-user attribute-portrait-placeholder"></i>
                          <div class="attribute-portrait-hover-overlay">
                            <i class="fas fa-camera"></i>
@@ -372,6 +381,16 @@
                                  <img src="/assets/pixel_ui/ValueBlue_120x8.png" class="vitals-bar-fill" :style="{ clipPath: `inset(0 ${100 - mpPercent}% 0 0)` }" />
                                </div>
                                <div class="vitals-bar-text">{{ currentMP }}/{{ maxMP }}</div>
+                             </div>
+                           </div>
+                           <div class="attribute-portrait-exp-bar" :title="`${characterExpLabel} ${characterExpValue}/${characterExpCap}`">
+                             <i class="fas fa-star attribute-portrait-exp-icon"></i>
+                             <div class="attribute-portrait-exp-wrapper">
+                               <img src="/assets/pixel_ui/ValueBar_128x16.png" class="attribute-portrait-exp-bg" />
+                               <div class="attribute-portrait-exp-fill-container">
+                                 <div class="attribute-portrait-exp-fill" :style="{ clipPath: `inset(0 ${100 - characterExpPercent}% 0 0)` }"></div>
+                               </div>
+                               <div class="attribute-portrait-exp-text">{{ characterExpLabel }} {{ characterExpValue }}/{{ characterExpCap }}</div>
                              </div>
                            </div>
                          </template>
@@ -476,7 +495,7 @@
                         @click="selectTSItem(item, item._type)"
                       >
                         <div class="skill-node-icon-wrapper">
-                          <img :src="getRandomSkillIcon(item._name)" class="skill-node-icon" />
+                          <img :src="getPlayerDetailSkillIcon(item._name)" class="skill-node-icon" />
                         </div>
                         <div class="skill-node-name">{{ item._name }}</div>
                       </div>
@@ -492,7 +511,7 @@
                   <div v-if="selectedTSItem" class="ts-detail-content">
                     <div class="ts-detail-header">
                       <div class="ts-detail-visual-icon">
-                        <img :src="getRandomSkillIcon(selectedTSItem.天赋名称 || selectedTSItem.技能名称)" style="width: 48px; height: 48px; object-fit: contain;" />
+                        <img :src="getPlayerDetailSkillIcon(selectedTSItem.天赋名称 || selectedTSItem.技能名称)" style="width: 48px; height: 48px; object-fit: contain;" />
                       </div>
                       <div class="ts-detail-header-info">
                         <div class="ts-detail-title">{{ selectedTSItem.天赋名称 || selectedTSItem.技能名称 }}</div>
@@ -512,7 +531,7 @@
                     
                     <div class="ts-desc-box custom-scrollbar-wrapper">
                       <div class="ts-desc-bg-icon">
-                        <img :src="getRandomSkillIcon(selectedTSItem.天赋名称 || selectedTSItem.技能名称)" style="width: 120px; height: 120px; object-fit: contain; opacity: 0.1;" />
+                        <img :src="getPlayerDetailSkillIcon(selectedTSItem.天赋名称 || selectedTSItem.技能名称)" style="width: 120px; height: 120px; object-fit: contain; opacity: 0.1;" />
                       </div>
                       <div class="ts-detail-desc-card" style="position: relative; z-index: 1;">
                         <div class="ts-detail-desc-title"><i class="fas fa-quote-left"></i> 描述 DESCRIPTION</div>
@@ -1304,6 +1323,7 @@ import { useNotification } from '../composables/useNotification'
 import { useApi } from '../composables/useApi'
 import { useCharacterPortrait } from '../composables/useCharacterPortrait'
 import { useStoryImage } from '../composables/useStoryImage'
+import { getPlayerDetailSkillIcon } from '../utils/player-detail-skill-icons'
 import NpcInteractionModal from './NpcInteractionModal.vue'
 import {
   generateInteractionId,
@@ -1317,6 +1337,8 @@ import {
 } from '../utils/interaction-runtime'
 import * as THREE from 'three'
 import { DLC_UI_LABEL_PATHS, getDlcUiLabel, getDlcVariableDisplayName } from '../utils/dlc-variable-design'
+import defaultMaleIcon from '../assets/default_male_icon.png'
+import defaultFemaleIcon from '../assets/default_female_icon.png'
 import {
   buildCharacterWorldBookEntryDraft,
   buildCharacterWorldBookToon,
@@ -1677,6 +1699,7 @@ const characterEquipmentSlotLabels = computed(() => ({
 }))
 
 const characterLevelLabel = computed(() => getCharacterFieldLabel(`${characterBasePath.value}/等级`, '等级'))
+const characterExpLabel = computed(() => getCharacterFieldLabel(`${characterBasePath.value}/经验`, '经验'))
 const characterRaceLabel = computed(() => getCharacterFieldLabel(`${characterBasePath.value}/种族`, '种族'))
 const characterAgeLabel = computed(() => getCharacterFieldLabel(`${characterBasePath.value}/年龄`, '年龄'))
 const characterJobLabel = computed(() => getCharacterFieldLabel(`${characterBasePath.value}/职业`, '职业'))
@@ -1714,6 +1737,40 @@ const characterLevelValue = computed(() => {
     props.character?.level
   )
   return rawLevel ?? 1
+})
+
+const characterExpValue = computed(() => {
+  const rawExp = pickFirstValue(
+    readCharacterFieldValue(props.character, getCharacterCanonicalPath('经验'), ['经验', 'exp', 'experience']),
+    props.character?.经验,
+    props.character?.exp,
+    props.character?.experience
+  )
+  const numericExp = Number(rawExp)
+  return Number.isFinite(numericExp) ? Math.max(0, Math.floor(numericExp)) : 0
+})
+
+const characterExpCap = computed(() => {
+  const explicitCap = pickFirstValue(
+    readCharacterFieldValue(props.character, getCharacterCanonicalPath('升级所需经验'), ['升级所需经验', 'expCap', 'experienceCap', 'nextLevelExp']),
+    props.character?.升级所需经验,
+    props.character?.expCap,
+    props.character?.experienceCap,
+    props.character?.nextLevelExp
+  )
+  const numericCap = Number(explicitCap)
+  if (Number.isFinite(numericCap) && numericCap > 0) {
+    return Math.floor(numericCap)
+  }
+
+  const numericLevel = Number(characterLevelValue.value)
+  const safeLevel = Number.isFinite(numericLevel) ? Math.max(1, Math.floor(numericLevel)) : 1
+  return safeLevel * 100
+})
+
+const characterExpPercent = computed(() => {
+  if (characterExpCap.value <= 0) return 0
+  return Math.min(100, Math.max(0, Math.floor((characterExpValue.value / characterExpCap.value) * 100)))
 })
 
 const characterAgeValue = computed(() => {
@@ -1818,7 +1875,14 @@ const fileInput = ref(null)
 const showInteractionModal = ref(false)
 const interactionModalRef = ref(null)
 const matchedPortraitUrl = ref('')
-const displayPortraitUrl = computed(() => String(props.character?.portraitUrl || matchedPortraitUrl.value || '').trim())
+const realPortraitUrl = computed(() => String(props.character?.portraitUrl || matchedPortraitUrl.value || '').trim())
+const defaultPortraitIconUrl = computed(() => {
+  const gender = String(characterGenderValue.value || '').trim().toLowerCase()
+  if (['女', '雌', 'female', 'woman', 'girl'].includes(gender)) return defaultFemaleIcon
+  return defaultMaleIcon
+})
+const displayPortraitUrl = computed(() => realPortraitUrl.value || defaultPortraitIconUrl.value)
+const hasCustomPortrait = computed(() => Boolean(realPortraitUrl.value))
 
 watch(
   [() => props.character, () => store.storyImageTasks],
@@ -2210,6 +2274,39 @@ function findInteractionUserEntryInfo(logs = [], targetIndex = -1) {
   }
 }
 
+function normalizeInteractionAdventureText(value = '') {
+  return String(value ?? '').replace(/\r\n/g, '\n').trim()
+}
+
+function buildInteractionAdventureInputText(userEntry = {}, assistantEntry = {}) {
+  const npcName = normalizeInteractionAdventureText(characterName.value || props.character?.name || props.character?.姓名 || '当前人物')
+  const userText = normalizeInteractionAdventureText(userEntry.content)
+  const replyText = normalizeInteractionAdventureText(assistantEntry.content)
+  const innerThoughts = normalizeInteractionAdventureText(assistantEntry.innerThoughts)
+  const variableChangeText = Array.isArray(assistantEntry.variableChanges)
+    ? assistantEntry.variableChanges
+      .map(change => normalizeInteractionAdventureText(change?.label || change?.content || change?.text || change?.name))
+      .filter(Boolean)
+      .join('；')
+    : ''
+
+  const lines = [`【人物互动：${npcName}】`]
+  if (userText) lines.push(`我：${userText}`)
+  if (replyText) lines.push(`${npcName}：${replyText}`)
+  if (innerThoughts) lines.push(`（${npcName}的内心想法：${innerThoughts}）`)
+  if (variableChangeText) lines.push(`互动影响：${variableChangeText}`)
+
+  return lines.join('\n').trim()
+}
+
+function sendInteractionToAdventureInput(userEntry = {}, assistantEntry = {}) {
+  if (assistantEntry?.role !== 'assistant') return false
+  const text = buildInteractionAdventureInputText(userEntry, assistantEntry)
+  if (!text || typeof store.setPendingAdventureInputText !== 'function') return false
+  store.setPendingAdventureInputText(text)
+  return true
+}
+
 async function executeInteractionRequest({ npcId, userEntry }) {
   let currentConfig = normalizeInteractionConfigInStore()
 
@@ -2257,13 +2354,14 @@ async function executeInteractionRequest({ npcId, userEntry }) {
     currentConfig = setNpcInteractionLogs(currentConfig, npcId, [...logsAfterUser, assistantEntry])
     store.config.interactionSystem = currentConfig
     await persistInteractionConfig()
+    const adventureInputSent = sendInteractionToAdventureInput(userEntry, assistantEntry)
 
     if (parsed.parseError) {
-      notification.warning('互动回复已收到，但结构化解析失败，已按纯文本写入日志')
+      notification.warning(adventureInputSent ? '互动回复已收到，但结构化解析失败，已按纯文本写入日志并发送到冒险纪行正文输入框' : '互动回复已收到，但结构化解析失败，已按纯文本写入日志')
     } else if (hasUpdates) {
-      notification.success('互动完成，变量已同步更新')
+      notification.success(adventureInputSent ? '互动完成，变量已同步更新，已发送到冒险纪行正文输入框' : '互动完成，变量已同步更新')
     } else {
-      notification.success('互动完成')
+      notification.success(adventureInputSent ? '互动完成，已发送到冒险纪行正文输入框' : '互动完成')
     }
 
     return assistantEntry
@@ -4585,8 +4683,8 @@ function handlePortraitClick(e) {
     return
   }
 
-  // 没有立绘时，左键仍然打开菜单
-  if (!displayPortraitUrl.value) {
+  // 没有自定义立绘时，默认图标仍然作为更换形象入口
+  if (!hasCustomPortrait.value) {
     soundManager.playHologramOpen()
     showUploadMenu.value = true
     return
@@ -5219,16 +5317,12 @@ defineExpose({
 
 .portrait-content-layer {
   position: absolute;
-  top: 6px;
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
-  z-index: 3; /* Ensure contents are ABOVE the frame (z-index 2) */
+  inset: 0;
+  z-index: 3;
   display: flex;
   justify-content: center;
   align-items: center;
-  border-radius: 2px; /* Slight rounding for pixel art frames */
-  overflow: hidden; /* Keep contents strictly within the inner area */
+  overflow: hidden;
 }
 
 
@@ -5246,6 +5340,7 @@ defineExpose({
 }
 
 .portrait-frame-img {
+  display: none;
   position: absolute;
   width: 100%;
   height: 100%;
@@ -5258,7 +5353,17 @@ defineExpose({
   width: 100%;
   height: 100%;
   object-fit: cover;
+  image-rendering: auto !important;
+  -ms-interpolation-mode: bicubic;
+  backface-visibility: hidden;
   z-index: 3;
+}
+
+.portrait-inner-img.is-default-icon {
+  box-sizing: border-box;
+  object-fit: contain;
+  padding: 0;
+  filter: contrast(1.08);
 }
 
 .portrait-placeholder {
@@ -5388,8 +5493,12 @@ defineExpose({
 }
 
 .exp-fill-img {
+  display: block;
+  width: 100%;
   height: 100%;
-  background-color: #f97316;
+  background: linear-gradient(90deg, #f59e0b 0%, #f97316 55%, #facc15 100%);
+  box-shadow: inset 0 0 6px rgba(255, 255, 255, 0.45);
+  transition: clip-path 0.3s ease;
 }
 
 .bar-text {
@@ -5749,7 +5858,16 @@ defineExpose({
   width: 100%;
   height: 100%;
   object-fit: contain;
+  image-rendering: auto !important;
+  -ms-interpolation-mode: bicubic;
+  backface-visibility: hidden;
   filter: drop-shadow(0 4px 12px rgba(0,0,0,0.4));
+}
+
+.attribute-portrait-img.is-default-icon {
+  box-sizing: border-box;
+  padding: 34px;
+  filter: drop-shadow(0 4px 12px rgba(0,0,0,0.22)) contrast(1.08);
 }
 
 .attribute-portrait-placeholder {
@@ -5771,6 +5889,70 @@ defineExpose({
 
 .attribute-portrait-frame .portrait-generating-overlay {
   inset: 0;
+}
+
+.attribute-portrait-exp-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+}
+
+.attribute-portrait-exp-icon {
+  width: 20px;
+  text-align: center;
+  color: #f97316;
+  font-size: 18px;
+  text-shadow: 1px 1px 0 rgba(0,0,0,0.3);
+}
+
+.attribute-portrait-exp-wrapper {
+  position: relative;
+  width: 220px;
+  height: 20px;
+}
+
+.attribute-portrait-exp-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.attribute-portrait-exp-fill-container {
+  position: absolute;
+  top: 25%;
+  left: 3.125%;
+  width: 93.75%;
+  height: 50%;
+  overflow: hidden;
+}
+
+.attribute-portrait-exp-fill {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b 0%, #f97316 55%, #facc15 100%);
+  box-shadow: inset 0 0 6px rgba(255, 255, 255, 0.45);
+  transition: clip-path 0.3s ease;
+}
+
+.attribute-portrait-exp-text {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  transform: translateY(-50%);
+  text-align: center;
+  font-size: 13px;
+  font-family: var(--detail-display-font);
+  font-weight: 500;
+  color: #fff;
+  text-shadow: 1px 1px 0 #000;
+  letter-spacing: 1px;
 }
 
 .attribute-portrait-meta {
@@ -6084,6 +6266,8 @@ defineExpose({
   max-width: 100%;
   max-height: 95vh;
   object-fit: contain;
+  image-rendering: auto;
+  -ms-interpolation-mode: bicubic;
   border-radius: 8px;
   box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
   border: 2px solid rgba(140, 115, 86, 0.3);

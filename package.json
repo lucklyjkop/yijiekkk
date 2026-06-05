@@ -1,7 +1,7 @@
 {
   "name": "yishijie",
-  "version": "4.7.5",
-  "description": "异界转生录 v4.7.5 — 奇幻 TRPG",
+  "version": "4.8.1",
+  "description": "异界转生录 v4.8 — 奇幻 TRPG",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -59,6 +59,11 @@
     "productName": "异界转生录",
     "copyright": "Copyright © 2026 异界转生录 工作室",
     "asar": true,
+    "compression": "maximum",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"

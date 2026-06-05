@@ -46,6 +46,15 @@
                   >
                     <i class="fas fa-arrow-left"></i>
                   </button>
+                  <button
+                    v-if="isBuiltinPack(selectedPack)"
+                    class="builtin-badge detail-builtin-badge"
+                    @click="restoreBuiltinPack(selectedPack)"
+                    @mouseenter="soundManager.playHover()"
+                    title="恢复默认"
+                  >
+                    内置
+                  </button>
                   <div class="detail-title-group">
                     <input 
                       v-model="selectedPack.name" 
@@ -488,6 +497,15 @@
                       @mouseenter="soundManager.playHover()"
                     >
                       <div class="item-glow"></div>
+                      <button
+                        v-if="isBuiltinPack(pack)"
+                        class="builtin-badge"
+                        @click.stop="restoreBuiltinPack(pack)"
+                        @mouseenter="soundManager.playHover()"
+                        title="恢复默认"
+                      >
+                        内置
+                      </button>
                       <div class="pack-icon">
                         <i class="fas fa-sliders-h"></i>
                       </div>
@@ -527,6 +545,8 @@
                         
                         <button
                           class="icon-btn delete"
+                          :class="{ disabled: isBuiltinPack(pack) }"
+                          :disabled="isBuiltinPack(pack)"
                           @click="deletePack(pack.id)"
                           @mouseenter="soundManager.playHover()"
                           title="删除"
@@ -766,7 +786,16 @@ import { soundManager } from '../utils/sound'
 import { processRegexScripts } from '../utils/prompt-utils'
 import { useDialog } from '../composables/useDialog'
 import { useMemorySystem } from '../composables/useMemorySystem'
+import { createJsonExportBlob, exportFile } from '../utils/export-file'
 import startBg from '../assets/start_bg.jpg'
+import {
+  createBuiltinPresetPacks,
+  getBuiltinPresetPackFactory,
+  getBuiltinPresetPackVersion,
+  isBuiltinPack,
+  normalizeBuiltinThinkingStripRegexScripts,
+  sortBuiltinFirst
+} from '../utils/builtin-packs'
 
 const props = defineProps({
   visible: Boolean
@@ -1145,7 +1174,7 @@ async function handleGlobalRegexImport(event) {
   }
 }
 
-function exportGlobalRegex() {
+async function exportGlobalRegex() {
   soundManager.playClick()
   if (!globalRegexScripts.value.length) {
     dialog.alert('当前没有可导出的全局正则脚本')
@@ -1155,20 +1184,56 @@ function exportGlobalRegex() {
     const { expanded, ...rest } = s
     return rest
   })
-  const blob = new Blob([JSON.stringify(cleanScripts, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `全局正则_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(createJsonExportBlob(cleanScripts), `全局正则_${new Date().toISOString().slice(0, 10)}.json`, { title: 'Export global regex' })
   soundManager.playSuccess()
 }
 
 async function loadPacks() {
-  packs.value = await store.getPresetPacks()
+  const loadedPacks = await store.getPresetPacks()
+  let didSaveBuiltinPack = false
+  for (const defaultBuiltinPack of createBuiltinPresetPacks()) {
+    const builtinPack = loadedPacks.find(pack => String(pack?.id || '') === String(defaultBuiltinPack.id || ''))
+    if (!builtinPack) {
+      await store.savePresetPack(defaultBuiltinPack, { syncDlcSource: false })
+      didSaveBuiltinPack = true
+      continue
+    }
+
+    const latestBuiltinVersion = getBuiltinPresetPackVersion(builtinPack.id) || defaultBuiltinPack.builtinVersion
+    if (
+      !isBuiltinPack(builtinPack) ||
+      String(builtinPack?.builtinVersion || '') !== String(latestBuiltinVersion || '')
+    ) {
+      await store.savePresetPack(defaultBuiltinPack, { syncDlcSource: false })
+      didSaveBuiltinPack = true
+      continue
+    }
+
+    const isUserModifiedBuiltin = builtinPack?.builtinUserModified === true
+    const migratedBuiltinPack = {
+      ...builtinPack,
+      builtin: true,
+      builtinLabel: '内置',
+      builtinKind: 'preset',
+      builtinVersion: latestBuiltinVersion,
+      builtinUserModified: isUserModifiedBuiltin,
+      regex_scripts: isUserModifiedBuiltin
+        ? (Array.isArray(builtinPack?.regex_scripts) ? builtinPack.regex_scripts : [])
+        : normalizeBuiltinThinkingStripRegexScripts(builtinPack?.regex_scripts || [])
+    }
+    const needsBuiltinMetadataSave = !isBuiltinPack(builtinPack) ||
+      migratedBuiltinPack.builtinUserModified !== builtinPack?.builtinUserModified ||
+      migratedBuiltinPack.builtinVersion !== builtinPack?.builtinVersion ||
+      (
+        !isUserModifiedBuiltin &&
+        JSON.stringify(migratedBuiltinPack.regex_scripts || []) !== JSON.stringify(builtinPack?.regex_scripts || [])
+    )
+    if (needsBuiltinMetadataSave) {
+      await store.savePresetPack(migratedBuiltinPack, { syncDlcSource: false })
+      didSaveBuiltinPack = true
+    }
+  }
+  packs.value = sortBuiltinFirst(didSaveBuiltinPack ? await store.getPresetPacks() : loadedPacks)
   currentPackId.value = await store.getCurrentPresetPackId()
 }
 
@@ -1483,6 +1548,13 @@ async function savePackData() {
   if (!selectedPack.value) return
   
   const packToSave = JSON.parse(JSON.stringify(selectedPack.value))
+  if (isBuiltinPack(packToSave)) {
+    packToSave.builtin = true
+    packToSave.builtinLabel = '内置'
+    packToSave.builtinKind = 'preset'
+    packToSave.builtinVersion = packToSave.builtinVersion || getBuiltinPresetPackVersion(packToSave.id)
+    packToSave.builtinUserModified = true
+  }
   // 清理 UI 状态
   if (packToSave.prompts) {
     packToSave.prompts.forEach(p => delete p.expanded)
@@ -1494,6 +1566,28 @@ async function savePackData() {
   await store.savePresetPack(packToSave)
   isDirty.value = false
   soundManager.playConfirm()
+}
+
+async function restoreBuiltinPack(pack) {
+  if (!isBuiltinPack(pack)) return
+  soundManager.playClick()
+  const confirmed = await dialog.confirm('确定要将这个内置预设恢复为默认内容吗？当前修改会被覆盖。')
+  if (!confirmed) return
+
+  const createRestoredPack = getBuiltinPresetPackFactory(pack.id)
+  if (!createRestoredPack) return
+  const restoredPack = createRestoredPack()
+  await store.savePresetPack(restoredPack, { syncDlcSource: false })
+  if (selectedPack.value && String(selectedPack.value.id || '') === String(restoredPack.id || '')) {
+    selectedPack.value = JSON.parse(JSON.stringify(restoredPack))
+    activeTab.value = 'prompts'
+    isDirty.value = false
+  }
+  if (currentPackId.value === restoredPack.id) {
+    store.currentPreset = JSON.parse(JSON.stringify(restoredPack))
+  }
+  await loadPacks()
+  soundManager.playSuccess()
 }
 
 function toggleEntry(prompt) {
@@ -1613,7 +1707,7 @@ async function handleRegexImport(event) {
   }
 }
 
-function exportRegex() {
+async function exportRegex() {
   soundManager.playClick()
   if (!selectedPack.value.regex_scripts || selectedPack.value.regex_scripts.length === 0) {
     dialog.alert('当前没有可导出的正则脚本')
@@ -1626,15 +1720,7 @@ function exportRegex() {
     return rest
   })
 
-  const blob = new Blob([JSON.stringify(cleanScripts, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${selectedPack.value.name}_regex.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(createJsonExportBlob(cleanScripts), `${selectedPack.value.name}_regex.json`, { title: 'Export regex' })
   soundManager.playSuccess()
 }
 
@@ -1726,19 +1812,11 @@ function buildPresetExportData(pack) {
   return exportData
 }
 
-function exportPack(pack) {
+async function exportPack(pack) {
   soundManager.playClick()
 
   const exportData = buildPresetExportData(pack)
-  const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `预设_${sanitizeFileName(pack?.name) || '预设'}_${new Date().toISOString().slice(0, 10)}.json`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  await exportFile(createJsonExportBlob(exportData), `预设_${sanitizeFileName(pack?.name) || '预设'}_${new Date().toISOString().slice(0, 10)}.json`, { title: `Export preset: ${pack?.name || 'preset'}` })
 
   soundManager.playSuccess()
 }
@@ -1761,6 +1839,11 @@ async function togglePack(id) {
 
 async function deletePack(id) {
   soundManager.playClick()
+  const pack = packs.value.find(item => item.id === id)
+  if (isBuiltinPack(pack)) {
+    await dialog.alert('内置预设不能删除。点击左上角“内置”标识可以恢复默认。')
+    return
+  }
   const confirmed = await dialog.confirm('确定要删除这个预设吗？')
   if (confirmed) {
     await store.deletePresetPack(id)
@@ -2231,6 +2314,36 @@ function closeDebug() {
   opacity: 1;
 }
 
+.builtin-badge {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  z-index: 3;
+  border: 1px solid rgba(212, 168, 83, 0.55);
+  border-radius: 4px;
+  background: rgba(38, 30, 18, 0.92);
+  color: var(--gold-light);
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 1px;
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(212, 168, 83, 0.18);
+}
+
+.builtin-badge:hover {
+  border-color: var(--gold-primary);
+  background: rgba(74, 55, 24, 0.96);
+  color: #fff4c9;
+}
+
+.detail-builtin-badge {
+  position: static;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
 .pack-icon {
   width: 40px;
   height: 40px;
@@ -2383,6 +2496,18 @@ function closeDebug() {
 .icon-btn.delete:hover {
   background: rgba(255, 82, 82, 0.1);
   color: #ff5252;
+}
+
+.icon-btn:disabled,
+.icon-btn.disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.icon-btn.delete:disabled:hover,
+.icon-btn.delete.disabled:hover {
+  background: transparent;
+  color: var(--text-dim);
 }
 
 .empty-state {

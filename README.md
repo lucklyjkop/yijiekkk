@@ -37,8 +37,10 @@
 ├── scripts/             # 图标生成、发布包脚本
 ├── build/               # Electron 构建图标
 ├── resources/           # Capacitor / 应用图标与启动图资源
+├── 内置世界书预设/      # 随前端打包的默认世界书与预设 JSON
 ├── dtfy5d.jpg           # 开始页 / 设置页背景资源
 ├── holy_maiden_*.jpg/png # 圣女助手相关根级资源
+├── fanren_map.json      # 内置地图数据
 ├── index.html
 ├── vite.config.js
 ├── capacitor.config.json

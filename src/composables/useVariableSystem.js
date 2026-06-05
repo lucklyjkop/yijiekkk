@@ -15,6 +15,7 @@ import {
   mapDlcVariablePath,
   findDlcVariableEntry
 } from '../utils/dlc-variable-design'
+import { createRoleCognitionFirewallPresetEntry } from '../utils/role-cognition-firewall'
 
 // 默认初始状态 - 简化的 JSON 结构,适配 RFC 6902 JSON Patch
 const DEFAULT_STATE = {
@@ -35,6 +36,7 @@ const DEFAULT_STATE = {
 
 const NPC_CATEGORY_DEFAULT = '在场'
 const NPC_CATEGORY_VALUES = new Set(['在场', '离场', '重点'])
+const DEFAULT_VARIABLE_PROMPT_PRESET_VERSION = '2026-06-04.1'
 
 export function useVariableSystem() {
   const store = useAppStore()
@@ -623,6 +625,11 @@ export function useVariableSystem() {
         }
       }
 
+      if (npc.经验 === undefined) {
+        const parsedExp = Number(npc.exp ?? npc.experience ?? 0)
+        npc.经验 = Number.isFinite(parsedExp) ? Math.max(0, Math.floor(parsedExp)) : 0
+      }
+
       if (npc.冒险等级 === undefined) {
         npc.冒险等级 = npc.adventureRank || '无'
       }
@@ -995,6 +1002,7 @@ export function useVariableSystem() {
       '职业', 'job',
       '属性', 'attributes',
       '等级', 'level',
+      '经验', 'exp', 'experience',
       '冒险等级', 'adventureRank',
       '人物分类', 'category',
       '背景', 'background',
@@ -2420,6 +2428,12 @@ export function useVariableSystem() {
         }
       }
 
+      const expValue = data.经验 ?? data.exp ?? data.experience
+      if (expValue !== undefined) {
+        const parsedExp = Number(expValue)
+        normalizedData.经验 = Number.isFinite(parsedExp) ? Math.max(0, Math.floor(parsedExp)) : 0
+      }
+
       if (data.冒险等级 !== undefined || data.adventureRank !== undefined) {
         normalizedData.冒险等级 = data.冒险等级 ?? data.adventureRank
       }
@@ -3295,6 +3309,7 @@ export function useVariableSystem() {
           种族: so.race || '',
           职业: so.job || '',
           等级: so.level || 1,
+          经验: Number(so.exp ?? so.experience) || 0,
           冒险等级: so.adventureRank || '无',
           人物分类: so.category || '重点',
           背景: so.background || '',
@@ -3627,6 +3642,10 @@ export function useVariableSystem() {
   {
     "id": "default_isekai_preset_v87_cot_npc",
     "name": "异界转生录默认变量提示词(JSON Patch+CoT版-v3.5)",
+    "builtin": true,
+    "builtinLabel": "内置",
+    "builtinKind": "variable_prompt",
+    "builtinVersion": DEFAULT_VARIABLE_PROMPT_PRESET_VERSION,
     "promptTemplate": "",
     "worldBooks": [
       {
@@ -3638,6 +3657,11 @@ export function useVariableSystem() {
         "depth": 5,
         "role": "system"
       },
+      createRoleCognitionFirewallPresetEntry({
+        id: 'wb_role_cognition_firewall',
+        depth: 5,
+        role: 'system'
+      }),
       {
         "id": "wb_npc",
         "name": "人物生成规则",
@@ -4320,7 +4344,7 @@ JSON格式：[{ "name": "事件名称", "content": "事件内容", "icon": "⚡"
 
 === 7) NPC 系统 ===
 27. /npcs/[NPC_ID]（对象）
-    说明：NPC 主对象根节点，承载该 NPC 全部子字段。JSON格式：{ "姓名": "村长", "性别": "男", "年龄": 52, "种族": "人类", "种族描述": "...", "种族特性": [{ "name": "特性名", "type": "buff/debuff/neutral" }], "种族效果": "...", "职业": "村长", "人物分类": "在场", "属性": { "好感度": 50, "状态": "正常", "力量": 6, "敏捷": 5, "体质": 6, "智力": 6, "魅力": 7, "法力": 4, "HP": "45/45", "MP": "20/20" }, "等级": 3, "冒险等级": "青铜", "背景": "...", "人物事迹": ["幼年被猎人收养", "在王都学习弓术"], "性格": "稳重", "穿着": "亚麻长袍", "外貌": "长发之下，是一张精致到近乎妖异的面容。肌肤白皙如寒玉，细腻得不见一丝毛孔，在昏暗中泛着清冷的釉光。眉不画而黛，斜飞入鬓，带着与生俱来的凌厉与高贵。眉眼之下，是一双狭长的眸子——瞳色是极淡的金色，竖瞳如猫，沉淀着万古的荒凉与漠然。", "性经验": "...", "当前行动": "处理村务", "location": { "region": "主疆域", "subRegion": "下级区域", "detail": "村政厅", "coordinates": { "x": 120, "y": 350 } }, "短期目标": "稳定治安", "长期目标": "扩建村庄", "内心想法": "...", "天赋": [{ "天赋名称": "...", "天赋品质": "普通/稀有/史诗/传说", "天赋描述": "...", "天赋效果": "..." }], "技能列表": [{ "技能名称": "...", "技能类型": "主动/被动/特殊", "技能等级": 1, "技能熟练度": 0, "技能描述": "...", "技能效果": "...", "吟唱时间": "即时/短/中/长" }], "物品列表": [{ "名称": "物品名", "描述": "描述", "效果": "效果", "数量": 1, "品质": "普通/稀有/史诗/传说", "颜色": "#FFFFFF", "类型": "消耗品/单手武器/双手武器/头甲/饰品/护甲/重要物品", "图标": "🧪" }], "装备列表": { "main_hand": null, "off_hand": null, "head": null, "body": null, "neck": null } }。
+    说明：NPC 主对象根节点，承载该 NPC 全部子字段。JSON格式：{ "姓名": "村长", "性别": "男", "年龄": 52, "种族": "人类", "种族描述": "...", "种族特性": [{ "name": "特性名", "type": "buff/debuff/neutral" }], "种族效果": "...", "职业": "村长", "人物分类": "在场", "属性": { "好感度": 50, "状态": "正常", "力量": 6, "敏捷": 5, "体质": 6, "智力": 6, "魅力": 7, "法力": 4, "HP": "45/45", "MP": "20/20" }, "等级": 3, "经验": 0, "冒险等级": "青铜", "背景": "...", "人物事迹": ["幼年被猎人收养", "在王都学习弓术"], "性格": "稳重", "穿着": "亚麻长袍", "外貌": "长发之下，是一张精致到近乎妖异的面容。肌肤白皙如寒玉，细腻得不见一丝毛孔，在昏暗中泛着清冷的釉光。眉不画而黛，斜飞入鬓，带着与生俱来的凌厉与高贵。眉眼之下，是一双狭长的眸子——瞳色是极淡的金色，竖瞳如猫，沉淀着万古的荒凉与漠然。", "性经验": "...", "当前行动": "处理村务", "location": { "region": "主疆域", "subRegion": "下级区域", "detail": "村政厅", "coordinates": { "x": 120, "y": 350 } }, "短期目标": "稳定治安", "长期目标": "扩建村庄", "内心想法": "...", "天赋": [{ "天赋名称": "...", "天赋品质": "普通/稀有/史诗/传说", "天赋描述": "...", "天赋效果": "..." }], "技能列表": [{ "技能名称": "...", "技能类型": "主动/被动/特殊", "技能等级": 1, "技能熟练度": 0, "技能描述": "...", "技能效果": "...", "吟唱时间": "即时/短/中/长" }], "物品列表": [{ "名称": "物品名", "描述": "描述", "效果": "效果", "数量": 1, "品质": "普通/稀有/史诗/传说", "颜色": "#FFFFFF", "类型": "消耗品/单手武器/双手武器/头甲/饰品/护甲/重要物品", "图标": "🧪" }], "装备列表": { "main_hand": null, "off_hand": null, "head": null, "body": null, "neck": null } }。
     更新触发：NPC 首次登场、旧存档缺失该 NPC 节点时。
     更新指导：首次创建必须尽量完整，不要只写名字和好感。
     AI思考步骤：先判断该 NPC 是否已存在；不存在先 add 根对象，再增量写入子字段。
@@ -4461,7 +4485,12 @@ JSON格式：[{ "name": "事件名称", "content": "事件内容", "icon": "⚡"
     更新指导：剧情明确出现升级、降级、封印破除时更新。
     AI思考步骤：没有明确成长事件时，不因“表现很强”直接升等级。
 
-33.1 /npcs/[NPC_ID]/冒险等级（字符串）
+33.1 /npcs/[NPC_ID]/经验（数值）
+    说明：NPC 当前经验值，用于 NPC 经验条与成长记录。
+    更新指导：只有 NPC 明确获得训练、战斗、修行、任务等成长收益时才修改；默认保持不变。
+    AI思考步骤：先判断经验来源是否已发生，再给出数值变化，禁止因为背景强大而凭空增加。
+
+33.2 /npcs/[NPC_ID]/冒险等级（字符串）
     说明：NPC 头衔或评定等级（如 Lv.10（骨干））。
     更新指导：公会评定变化、称号晋级、资格撤销时更新。
     AI思考步骤：与数值等级联动校验，避免两者矛盾。
@@ -5017,6 +5046,7 @@ surrounding_events: [
     deleteWorldEvent,
     // 默认配置
     DEFAULT_PRESET_DATA,
+    DEFAULT_VARIABLE_PROMPT_PRESET_VERSION,
     getDefaultVariableSystemConfig,
   }
 }

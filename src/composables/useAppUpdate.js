@@ -65,6 +65,7 @@ const isApplying = ref(false)
 const isApplied = ref(false)
 const lastError = ref('')
 const isBackgroundDownload = ref(false) // 后台下载模式
+const activeDownloadCount = ref(0)
 
 const phase = computed(() => {
   if (isApplied.value) return 'done'
@@ -78,6 +79,72 @@ const phase = computed(() => {
 })
 
 let progressUnsubscribe = null
+let downloadPresenceSessionId = ''
+let downloadPresenceTimer = null
+
+function createDownloadPresenceSessionId() {
+  if (downloadPresenceSessionId) return downloadPresenceSessionId
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      downloadPresenceSessionId = `ota_${crypto.randomUUID().replace(/-/g, '')}`
+      return downloadPresenceSessionId
+    }
+  } catch {}
+  downloadPresenceSessionId = `ota_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`
+  return downloadPresenceSessionId
+}
+
+async function reportDownloadPresence() {
+  if (!updateInfo.value) return
+  try {
+    const resp = await fetch(`${API_BASE}/api/online/download-presence`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({
+        sessionId: createDownloadPresenceSessionId(),
+        platform: getOtaPlatform(),
+        version: updateInfo.value.latestBundleVersion || updateInfo.value.latestNativeVersion || ''
+      }),
+      signal: makeTimeoutSignal(5000)
+    })
+    if (!resp.ok) return
+    const data = await resp.json()
+    activeDownloadCount.value = Math.max(0, Number(data?.activeDownloadCount || 0))
+  } catch {
+    // 下载人数只是展示信息，失败不影响更新流程。
+  }
+}
+
+function startDownloadPresenceTracking() {
+  reportDownloadPresence()
+  if (downloadPresenceTimer) clearInterval(downloadPresenceTimer)
+  downloadPresenceTimer = setInterval(reportDownloadPresence, 15000)
+}
+
+async function stopDownloadPresenceTracking() {
+  if (downloadPresenceTimer) {
+    clearInterval(downloadPresenceTimer)
+    downloadPresenceTimer = null
+  }
+
+  const sessionId = downloadPresenceSessionId
+  downloadPresenceSessionId = ''
+  if (!sessionId) return
+
+  try {
+    const resp = await fetch(`${API_BASE}/api/online/download-presence/leave`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+      keepalive: true
+    })
+    if (!resp.ok) return
+    const data = await resp.json()
+    activeDownloadCount.value = Math.max(0, Number(data?.activeDownloadCount || 0))
+  } catch {
+    activeDownloadCount.value = 0
+  }
+}
 
 /**
  * 安全读取原生层注入的 window.yishijieUpdate
@@ -361,6 +428,7 @@ export function useAppUpdate() {
     downloadedBytes.value = 0
     isApplied.value = false
     lastError.value = ''
+    startDownloadPresenceTracking()
 
     // 注册进度回调（支持新旧两种格式）
     if (typeof bridge.onProgress === 'function') {
@@ -400,6 +468,7 @@ export function useAppUpdate() {
 
       isApplying.value = false
       isApplied.value = true
+      stopDownloadPresenceTracking()
       // 安装成功后清除 hasUpdate，防止状态机混乱
       hasUpdate.value = false
       // 清除当前版本的节流键，让重启后能立刻检查新版本
@@ -417,6 +486,7 @@ export function useAppUpdate() {
       // 设置 error 前先清除下载/应用中状态，确保 phase 计算正确走到 'error'
       isDownloading.value = false
       isApplying.value = false
+      stopDownloadPresenceTracking()
       lastError.value = e?.message || '更新失败'
       // hasUpdate 保持 true，配合 lastError 让 phase 进入 'error'
       return { ok: false, message: lastError.value }
@@ -458,6 +528,7 @@ export function useAppUpdate() {
    * 关闭更新对话框（不写 skip 标记，与"已应用更新点关闭"配合）
    */
   function dismissUpdate() {
+    stopDownloadPresenceTracking()
     hasUpdate.value = false
     updateInfo.value = null
     isApplied.value = false
@@ -494,6 +565,7 @@ export function useAppUpdate() {
     downloadSpeed: readonly(downloadSpeed),
     downloadEta: readonly(downloadEta),
     downloadedBytes: readonly(downloadedBytes),
+    activeDownloadCount: readonly(activeDownloadCount),
     isApplying: readonly(isApplying),
     isApplied: readonly(isApplied),
     lastError: readonly(lastError),

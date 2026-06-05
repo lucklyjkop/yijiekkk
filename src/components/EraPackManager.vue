@@ -396,6 +396,7 @@ import { useAppStore } from '../stores/appStore'
 import { soundManager } from '../utils/sound'
 import { useDialog } from '../composables/useDialog'
 import { useApi } from '../composables/useApi'
+import { createJsonExportBlob, exportFile } from '../utils/export-file'
 
 const props = defineProps({
   visible: {
@@ -1049,7 +1050,7 @@ async function handleImportFile(event) {
   event.target.value = ''
 }
 
-function exportPack(pack) {
+async function exportPack(pack) {
   if (pack.isDefault) {
     dialog.alert('默认时代表不可导出')
     return
@@ -1063,13 +1064,7 @@ function exportPack(pack) {
     version: '1.0'
   }
   
-  const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `时代表_${pack.name}_${new Date().toISOString().slice(0, 10)}.json`
-  a.click()
-  URL.revokeObjectURL(url)
+  await exportFile(createJsonExportBlob(exportData), `时代表_${pack.name}_${new Date().toISOString().slice(0, 10)}.json`, { title: `Export era pack: ${pack.name || 'era pack'}` })
   
   soundManager.playSuccess()
 }

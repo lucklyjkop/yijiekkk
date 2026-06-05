@@ -6,8 +6,9 @@
  * 而 Electron 走的是 vite build (BUILD_TARGET=electron) → dist-electron/，物理隔离。
  */
 
-const { app, BrowserWindow, shell, Menu, dialog } = require('electron')
+const { app, BrowserWindow, shell, Menu, dialog, ipcMain } = require('electron')
 const path = require('node:path')
+const fs = require('node:fs/promises')
 const otaUpdate = require('./ota-update.cjs')
 
 // 单实例锁：防止用户重复打开
@@ -119,6 +120,45 @@ function safeOrigin(url) {
   }
 }
 
+function sanitizeExportFileName(fileName) {
+  const safeName = String(fileName || 'export.dat')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .trim()
+  return safeName || 'export.dat'
+}
+
+function registerFileExportIpc() {
+  ipcMain.handle('yishijie-file:export', async (_event, opts = {}) => {
+    try {
+      const fileName = sanitizeExportFileName(opts.fileName)
+      const base64Content = String(opts.base64Content || '')
+      if (!base64Content) {
+        return { success: false, message: '导出内容为空' }
+      }
+
+      const ext = path.extname(fileName).replace(/^\./, '')
+      const result = await dialog.showSaveDialog(mainWindow || undefined, {
+        title: '导出文件',
+        defaultPath: fileName,
+        buttonLabel: '保存',
+        filters: [
+          { name: '导出文件', extensions: ext ? [ext] : ['*'] },
+          { name: '所有文件', extensions: ['*'] }
+        ]
+      })
+
+      if (result.canceled || !result.filePath) {
+        return { success: true, canceled: true }
+      }
+
+      await fs.writeFile(result.filePath, Buffer.from(base64Content, 'base64'))
+      return { success: true, filePath: result.filePath }
+    } catch (error) {
+      return { success: false, message: error?.message || '保存导出文件失败' }
+    }
+  })
+}
+
 // 应用启动
 app.whenReady().then(() => {
   // 中文用户界面友好的系统菜单（macOS 才会用，Windows 默认隐藏菜单栏）
@@ -130,6 +170,7 @@ app.whenReady().then(() => {
   } catch (e) {
     console.warn('[Electron] 注册 OTA IPC 失败:', e?.message || e)
   }
+  registerFileExportIpc()
 
   createMainWindow()
 

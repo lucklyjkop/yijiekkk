@@ -222,6 +222,34 @@
 
     <!-- 游戏内 Agent 圣女浮层 -->
     <AgentAssistantOverlay :floating-visible="shouldShowAgentOverlay" />
+
+    <!-- 全局 OTA 应用更新对话框（EXE / APK） -->
+    <AppUpdateModal
+      :visible="showOtaUpdateModal && !otaIsBackground"
+      :phase="otaUiPhase"
+      :info="otaUpdateInfo"
+      :progress="otaProgress"
+      :speed="otaSpeed"
+      :eta="otaEta"
+      :downloaded-size="otaDownloadedBytes"
+      :last-error="otaLastError"
+      :is-electron="otaIsElectron"
+      :is-capacitor-app="otaIsCapacitorApp"
+      @skip="handleOtaSkip"
+      @apply="handleOtaApply"
+      @restart="handleOtaRestart"
+      @later="handleOtaLater"
+      @background="handleOtaBackground"
+    />
+
+    <!-- 全局 OTA 后台下载悬浮球 -->
+    <UpdateFloatingBall
+      :visible="otaIsBackground && isOtaFloatingPhase"
+      :progress="otaProgress"
+      :phase="otaUiPhase"
+      :download-count="otaActiveDownloadCount"
+      @click="handleOtaBringToForeground"
+    />
  
     <!-- 全局装扮商店 -->
     <CosmeticsShop
@@ -265,6 +293,9 @@ import MapPackManager from './components/MapPackManager.vue'
 import RacePackManager from './components/RacePackManager.vue'
 import AgentAssistantOverlay from './components/AgentAssistantOverlay.vue'
 import CosmeticsShop from './components/CosmeticsShop.vue'
+import AppUpdateModal from './components/AppUpdateModal.vue'
+import UpdateFloatingBall from './components/UpdateFloatingBall.vue'
+import { useAppUpdate } from './composables/useAppUpdate'
 import { useDialog } from './composables/useDialog'
 import { useVariableSystem } from './composables/useVariableSystem'
 import {
@@ -368,6 +399,94 @@ const AGENT_OVERLAY_VIEWS = new Set([
   'multiplayer-game'
 ])
 const shouldShowAgentOverlay = computed(() => AGENT_OVERLAY_VIEWS.has(currentView.value))
+
+const {
+  hasUpdate: otaHasUpdate,
+  updateInfo: otaUpdateInfo,
+  downloadProgress: otaProgress,
+  downloadSpeed: otaSpeed,
+  downloadEta: otaEta,
+  downloadedBytes: otaDownloadedBytes,
+  activeDownloadCount: otaActiveDownloadCount,
+  lastError: otaLastError,
+  phase: otaPhase,
+  isElectron: otaIsElectron,
+  isCapacitorApp: otaIsCapacitorApp,
+  isNativeShell: otaIsNativeShell,
+  isBackgroundDownload: otaIsBackground,
+  checkForUpdate: otaCheckForUpdate,
+  applyUpdate: otaApplyUpdate,
+  restartApp: otaRestartApp,
+  skipUpdate: otaSkipUpdate,
+  dismissUpdate: otaDismissUpdate,
+  goBackgroundDownload: otaGoBackground,
+  bringToForeground: otaBringToForeground
+} = useAppUpdate()
+
+const showOtaUpdateModal = ref(false)
+const otaUiPhase = computed(() => {
+  const p = otaPhase.value
+  if (p === 'idle' || p === 'checking') return 'available'
+  return p
+})
+const isOtaFloatingPhase = computed(() => (
+  otaUiPhase.value === 'downloading' ||
+  otaUiPhase.value === 'applying' ||
+  otaUiPhase.value === 'done' ||
+  otaUiPhase.value === 'error'
+))
+
+function handleOtaSkip() {
+  otaSkipUpdate()
+  showOtaUpdateModal.value = false
+}
+
+async function handleOtaApply() {
+  showOtaUpdateModal.value = true
+  const r = await otaApplyUpdate()
+  if (r.ok && r.type === 'bundle' && otaIsElectron) {
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    await otaRestartApp()
+  }
+}
+
+async function handleOtaRestart() {
+  const r = await otaRestartApp()
+  if (!r.ok) {
+    console.warn('[OTA] 重启失败：', r.message)
+  }
+}
+
+function handleOtaLater() {
+  otaDismissUpdate()
+  showOtaUpdateModal.value = false
+}
+
+function handleOtaBackground() {
+  otaGoBackground()
+}
+
+function handleOtaBringToForeground() {
+  otaBringToForeground()
+  showOtaUpdateModal.value = true
+}
+
+async function runStartupOtaCheck() {
+  if (!otaIsNativeShell) return
+  if (otaPhase.value === 'downloading' || otaPhase.value === 'applying' || otaPhase.value === 'done') return
+  try {
+    const jitter = Math.floor(800 + Math.random() * 3700)
+    await new Promise((r) => setTimeout(r, jitter))
+
+    const info = await otaCheckForUpdate({ silent: true })
+    if (info && otaHasUpdate.value) {
+      showOtaUpdateModal.value = true
+    }
+  } catch (e) {
+    console.warn('[OTA] 启动检查失败:', e)
+  }
+}
+
 const AGENT_DEBUG_HANDLER_INSTANCE_ID = `agent_handler_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 const AGENT_WINDOW_LISTENER_REGISTRY_KEY = '__yishijieAgentWindowListenerRegistry'
 const AGENT_DIRECT_EXECUTOR_KEY = '__yishijieAgentExecuteActionBridge'
@@ -5825,6 +5944,7 @@ function syncOnlinePresenceTracking() {
 
 watch(currentView, () => {
   syncOnlinePresenceTracking()
+  runStartupOtaCheck()
 })
 
 onMounted(async () => {

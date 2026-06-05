@@ -23,6 +23,9 @@
         <i v-else class="fas fa-download"></i>
       </div>
       <span v-if="phase === 'downloading'" class="ball-percent">{{ progress }}%</span>
+      <span v-if="downloadCount > 0" class="ball-download-count">
+        {{ downloadCountText }}
+      </span>
     </div>
   </Transition>
 </template>
@@ -33,7 +36,8 @@ import { computed, ref } from 'vue'
 const props = defineProps({
   visible: { type: Boolean, default: false },
   progress: { type: Number, default: 0 },
-  phase: { type: String, default: 'downloading' }
+  phase: { type: String, default: 'downloading' },
+  downloadCount: { type: Number, default: 0 }
 })
 
 const emit = defineEmits(['click'])
@@ -44,6 +48,8 @@ const dashOffset = computed(() => {
   const p = Math.max(0, Math.min(100, props.progress))
   return circumference * (1 - p / 100)
 })
+
+const downloadCountText = computed(() => `${Math.max(0, Number(props.downloadCount) || 0)}人下载中`)
 
 // 拖拽支持
 const posX = ref(null)
@@ -161,6 +167,24 @@ function onClick() {
   white-space: nowrap;
   font-family: 'Courier New', monospace;
   border: 1px solid rgba(212, 168, 83, 0.3);
+}
+
+.ball-download-count {
+  position: absolute;
+  left: 50%;
+  bottom: -40px;
+  transform: translateX(-50%);
+  min-width: 68px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(64, 196, 144, 0.35);
+  background: rgba(13, 24, 20, 0.88);
+  color: #8ee6bd;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
 }
 
 .float-ball-fade-enter-active,

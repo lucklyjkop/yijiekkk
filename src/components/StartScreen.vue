@@ -345,33 +345,6 @@
       </div>
     </Transition>
 
-    <!-- OTA 应用更新对话框（仅原生壳启动时弹） -->
-    <AppUpdateModal
-      :visible="showOtaUpdateModal && !otaIsBackground"
-      :phase="otaUiPhase"
-      :info="otaUpdateInfo"
-      :progress="otaProgress"
-      :speed="otaSpeed"
-      :eta="otaEta"
-      :downloaded-size="otaDownloadedBytes"
-      :last-error="otaLastError"
-      :is-electron="otaIsElectron"
-      :is-capacitor-app="otaIsCapacitorApp"
-      @skip="handleOtaSkip"
-      @apply="handleOtaApply"
-      @restart="handleOtaRestart"
-      @later="handleOtaLater"
-      @background="handleOtaBackground"
-    />
-
-    <!-- OTA 后台下载悬浮球 -->
-    <UpdateFloatingBall
-      :visible="otaIsBackground && (otaUiPhase === 'downloading' || otaUiPhase === 'applying' || otaUiPhase === 'done' || otaUiPhase === 'error')"
-      :progress="otaProgress"
-      :phase="otaUiPhase"
-      @click="handleOtaBringToForeground"
-    />
-
     <!-- 设置面板 -->
     <SettingsPanel
       ref="settingsPanelRef"
@@ -485,17 +458,15 @@ import LoginPanel from './LoginPanel.vue'
 import AccountPanel from './AccountPanel.vue'
 import MultiplayerHub from './MultiplayerHub.vue'
 import RoomLobby from './RoomLobby.vue'
-import AppUpdateModal from './AppUpdateModal.vue'
-import UpdateFloatingBall from './UpdateFloatingBall.vue'
-import { useAppUpdate } from '../composables/useAppUpdate'
 import startBg from '../assets/start_bg.jpg'
 import mobileStartBg from '../../dtfy5d.jpg'
 import defaultTitleLogo from '../assets/title_logo.png'
 import maidenAvatar from '../assets/holy_maiden_chibi_transparent.png'
 
 // 应用版本号——每次发布新版本时更新此值即可触发"检测到新版本"提示与公告弹出
-const APP_VERSION = '4.4.0'
+const APP_VERSION = '4.8.5'
 const APP_VERSION_STORAGE_KEY = 'yishijie_last_seen_version'
+const INSTALL_PROMPT_VERSION_STORAGE_KEY = 'yishijie_install_prompt_seen_version'
 
 const emit = defineEmits(['start-game', 'continue-game', 'open-settings', 'open-dlc-library'])
 const dialog = useDialog()
@@ -546,96 +517,6 @@ const isFullscreen = ref(false)
 const transitionState = ref('idle')
 
 const isClosingTransition = computed(() => transitionState.value.startsWith('closing'))
-
-// ===== OTA 应用更新（仅原生壳：EXE / APK） =====
-const {
-  hasUpdate: otaHasUpdate,
-  updateInfo: otaUpdateInfo,
-  downloadProgress: otaProgress,
-  downloadSpeed: otaSpeed,
-  downloadEta: otaEta,
-  downloadedBytes: otaDownloadedBytes,
-  isApplied: otaIsApplied,
-  lastError: otaLastError,
-  phase: otaPhase,
-  isElectron: otaIsElectron,
-  isCapacitorApp: otaIsCapacitorApp,
-  isBackgroundDownload: otaIsBackground,
-  checkForUpdate: otaCheckForUpdate,
-  applyUpdate: otaApplyUpdate,
-  restartApp: otaRestartApp,
-  skipUpdate: otaSkipUpdate,
-  dismissUpdate: otaDismissUpdate,
-  clearError: otaClearError,
-  goBackgroundDownload: otaGoBackground,
-  bringToForeground: otaBringToForeground
-} = useAppUpdate()
-
-const showOtaUpdateModal = ref(false)
-// 把 phase 'idle'/'checking' 折叠成 'available'：弹窗只接受 available/downloading/applying/done/error
-const otaUiPhase = computed(() => {
-  const p = otaPhase.value
-  if (p === 'idle' || p === 'checking') return 'available'
-  return p // 现在 useAppUpdate 已经正确返回 'error'
-})
-
-function handleOtaSkip() {
-  otaSkipUpdate()
-  showOtaUpdateModal.value = false
-}
-
-async function handleOtaApply() {
-  // 状态会被 useAppUpdate 内部驱动，弹窗保持打开
-  const r = await otaApplyUpdate()
-  if (r.ok && r.type === 'bundle') {
-    // 安装成功，Electron 上自动重启
-    if (otaIsElectron) {
-      // 稍等 1 秒让用户看到"完成"状态
-      await new Promise(resolve => setTimeout(resolve, 1000))
-      await otaRestartApp()
-    }
-    // APK / 其他平台：弹窗停留在 done 状态，等用户手动操作
-  }
-  // 如果 !r.ok，lastError 已被设置，弹窗会切到 error phase
-}
-
-async function handleOtaRestart() {
-  const r = await otaRestartApp()
-  if (!r.ok) {
-    console.warn('[OTA] 重启失败：', r.message)
-  }
-}
-
-function handleOtaLater() {
-  otaDismissUpdate()
-  showOtaUpdateModal.value = false
-}
-
-function handleOtaBackground() {
-  otaGoBackground()
-}
-
-function handleOtaBringToForeground() {
-  otaBringToForeground()
-}
-
-async function runStartupOtaCheck() {
-  if (!isNativeShell()) return
-  // 如果已经在下载/安装/已完成状态，不重复检查
-  if (otaPhase.value === 'downloading' || otaPhase.value === 'applying' || otaPhase.value === 'done') return
-  try {
-    // 启动随机延迟 0.8~4.5s，平滑高峰期突发流量并让首屏先渲染
-    const jitter = Math.floor(800 + Math.random() * 3700)
-    await new Promise((r) => setTimeout(r, jitter))
-
-    const info = await otaCheckForUpdate({ silent: true })
-    if (info && otaHasUpdate.value) {
-      showOtaUpdateModal.value = true
-    }
-  } catch (e) {
-    console.warn('[OTA] 启动检查失败:', e)
-  }
-}
 
 const ONLINE_API_BASE_URL = 'https://api.yijzsl.online/api'
 const ONLINE_COUNT_REFRESH_INTERVAL_MS = 15000
@@ -885,6 +766,26 @@ function rememberInstalledPwa() {
   }
 }
 
+function hasSeenInstallPromptForCurrentVersion() {
+  if (typeof localStorage === 'undefined') return false
+
+  try {
+    return localStorage.getItem(INSTALL_PROMPT_VERSION_STORAGE_KEY) === APP_VERSION
+  } catch {
+    return false
+  }
+}
+
+function rememberInstallPromptForCurrentVersion() {
+  if (typeof localStorage === 'undefined') return
+
+  try {
+    localStorage.setItem(INSTALL_PROMPT_VERSION_STORAGE_KEY, APP_VERSION)
+  } catch {
+    // 忽略本地存储失败，避免影响主流程
+  }
+}
+
 function shouldSkipInstallPrompt() {
   // 在 Electron 桌面端或 Capacitor 移动端原生壳内，本身已经是"安装好的应用"，
   // 不应该再显示 PWA "添加到桌面" 提示
@@ -898,7 +799,7 @@ function shouldSkipInstallPrompt() {
     return true
   }
 
-  return hasStoredInstalledPwa()
+  return hasStoredInstalledPwa() || hasSeenInstallPromptForCurrentVersion()
 }
 
 /**
@@ -1030,7 +931,6 @@ onMounted(() => {
   }
 
   // OTA：仅原生壳（EXE/APK）启动时检查更新（每次重新进入若有更新都弹）
-  runStartupOtaCheck()
 })
 
 function checkLoginStatus() {
@@ -1141,6 +1041,7 @@ function getManualInstallGuideMessage() {
 
 async function handleConfirmInstallPrompt() {
   soundManager.playClick()
+  rememberInstallPromptForCurrentVersion()
   showPWAInstallPrompt.value = false
 
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -1189,6 +1090,7 @@ async function handleConfirmInstallPrompt() {
 
 function handleSkipInstallPrompt() {
   soundManager.playClick()
+  rememberInstallPromptForCurrentVersion()
   showPWAInstallPrompt.value = false
   proceedWithPendingGameEntry()
 }
@@ -2694,15 +2596,6 @@ defineExpose({
   opacity: 0.7;
 }
 
-.menu-btn.disabled-btn:hover .btn-icon {
-  transform: none;
-  text-shadow: none;
-}
-
-.menu-btn.disabled-btn:hover .btn-text {
-  transform: none;
-}
-
 .btn-content {
   position: relative;
   z-index: 2;
@@ -2729,6 +2622,11 @@ defineExpose({
   text-shadow: 0 0 10px rgba(212, 168, 83, 0.6);
 }
 
+.menu-btn.disabled-btn:hover .btn-icon {
+  transform: none;
+  text-shadow: none;
+}
+
 .btn-text {
   display: flex;
   flex-direction: column;
@@ -2739,6 +2637,10 @@ defineExpose({
 
 .menu-btn:hover .btn-text {
   transform: translateX(4px);
+}
+
+.menu-btn.disabled-btn:hover .btn-text {
+  transform: none;
 }
 
 .btn-label-cn {
